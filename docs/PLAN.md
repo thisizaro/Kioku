@@ -9,7 +9,7 @@ Live checklist. Agents update the Status block and tick tasks as they finish the
 | Current milestone | M0 Spike (code done, reviews running) |
 | Current task | M0 close: apply review findings, README, pull request description |
 | Current branch | `m0-spike` |
-| Last green `make check` | 2026-12-02 04:55 IST, before commit 45cda5a |
+| Last green `make check` | 2026-12-02 04:54 IST at 16e162c (measured; replaces an estimated time) |
 | Last updated | 2026-12-02, M0 reviews started |
 
 ## Needs the maintainer
