@@ -28,4 +28,19 @@ make test-integration   # store and end-to-end tests against the dev container's
 make run                # server on :8080
 ```
 
+Outside the dev container, start Postgres with `docker compose -f compose.local.yaml up -d --wait` and set `DATABASE_URL=postgres://kioku:kioku@127.0.0.1:55432/kioku?sslmode=disable`.
+
+## Run the image
+
+The image starts in production mode and refuses to start without `ALLOWED_HOSTS` and a `SPIKE_TOKEN` of at least 32 URL-safe characters.
+
+```sh
+make docker-build VERSION=local
+export SPIKE_TOKEN="$(openssl rand -hex 32)"
+docker run --rm -p 127.0.0.1:8080:8080 -e ALLOWED_HOSTS=localhost -e SPIKE_TOKEN kioku:local
+curl http://localhost:8080/healthz        # in another terminal: {"ok":true}
+```
+
+The MCP endpoint is `http://localhost:8080/mcp/u/<SPIKE_TOKEN>`.
+
 First-time setup outside the container: `scripts/setup-repo.sh "Your Name" you@example.com` (enables git hooks and sets the commit identity).

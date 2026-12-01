@@ -5,6 +5,9 @@ import (
 	"io"
 	"log/slog"
 	"regexp"
+	"runtime"
+	"strconv"
+	"strings"
 )
 
 var tokenPath = regexp.MustCompile(`/mcp/u/[^\s"/?\\]+`)
@@ -18,6 +21,21 @@ func (r redactor) Write(p []byte) (int, error) {
 		return 0, err
 	}
 	return len(p), nil
+}
+
+// PanicStack lists the calling functions with file and line. Unlike debug.Stack it has no
+// panic value and no arguments, so it cannot carry learner text or tokens.
+func PanicStack() string {
+	pcs := make([]uintptr, 32)
+	frames := runtime.CallersFrames(pcs[:runtime.Callers(2, pcs)])
+	var b strings.Builder
+	for {
+		f, more := frames.Next()
+		b.WriteString(f.Function + " " + f.File + ":" + strconv.Itoa(f.Line) + "; ")
+		if !more {
+			return b.String()
+		}
+	}
 }
 
 // New returns a JSON logger writing to w.

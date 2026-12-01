@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"net"
@@ -74,4 +75,42 @@ func TestSIGTERMStopsCleanly(t *testing.T) {
 	if err := cmd.Wait(); err != nil {
 		t.Errorf("exit: %v", err)
 	}
+}
+
+func TestFatalConfigErrorIsOneJSONErrorLine(t *testing.T) {
+	var logs bytes.Buffer
+	err := run(context.Background(), []string{"serve"}, func(string) string { return "bad" }, &logs)
+	if err == nil || strings.Count(logs.String(), "\n") != 1 || !strings.Contains(logs.String(), `"severity":"ERROR"`) {
+		t.Errorf("err %v logs %q", err, logs.String())
+	}
+}
+
+func TestUnsetTokenIsAnnounced(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	var logs bytes.Buffer
+	w := writerFunc(func(p []byte) (int, error) {
+		n, err := logs.Write(p)
+		if strings.Contains(string(p), "listening") {
+			cancel()
+		}
+		return n, err
+	})
+	err := run(ctx, []string{"serve"}, func(k string) string { return map[string]string{"PORT": freePort(t)}[k] }, w)
+	if err != nil || !strings.Contains(logs.String(), "SPIKE_TOKEN is not set") {
+		t.Errorf("err %v logs %q", err, logs.String())
+	}
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
+
+func freePort(t *testing.T) string {
+	t.Helper()
+	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+	return strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)
 }

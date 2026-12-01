@@ -1313,7 +1313,7 @@ sequenceDiagram
 | Oversized or abusive input | `http.MaxBytesReader` (256 KB) on the MCP route; `Validate()` limits on every field and array |
 | Abuse / runaway loops | Per-user token bucket (`golang.org/x/time/rate`, 60 tool calls per minute, `429` beyond); Cloud Run `--max-instances 3` caps cost |
 | Secrets in code | All secrets come from Secret Manager env vars. `.env` is git-ignored; `.env.example` has placeholders |
-| Data leakage in logs | Log counts and ids, never learner text, tokens or request bodies. A `slog.Handler` wrapper redacts `/mcp/u/<token>` to `/mcp/u/[redacted]` |
+| Data leakage in logs | Log counts and ids, never learner text, tokens or request bodies. A `slog.Handler` wrapper redacts `/mcp/u/<token>` to `/mcp/u/[redacted]` (proposed change: DEC-0021; the request log has a route label, never the path) |
 | Dashboard session theft | Signed (HMAC), `HttpOnly`, `Secure`, `SameSite=Lax` cookie with a 30-day expiry; logout endpoint |
 | Cross-user access | Every store query takes the user id from the context. Integration tests assert one user can't read another's data |
 | Timing attacks on tokens | Lookup by HMAC hash; compare with `hmac.Equal` when checking cookies |
@@ -1420,7 +1420,8 @@ type Config struct {
 	DefaultTimezone  string        // DEFAULT_TIMEZONE, default Asia/Kolkata
 	LogLevel         slog.Level    // LOG_LEVEL: debug | info | warn | error
 	RateLimitPerMin  int           // RATE_LIMIT_PER_MIN, default 60
-	ShutdownTimeout  time.Duration // SHUTDOWN_TIMEOUT, default 10s
+	ShutdownTimeout  time.Duration // SHUTDOWN_TIMEOUT, default 8s (proposed change: DEC-0024)
+	SpikeToken       string        // SPIKE_TOKEN, M0 only; T1.3 removes it
 	// M4
 	GoogleClientID, GoogleClientSecret string
 	AllowedEmails                      []string
@@ -1514,6 +1515,8 @@ gcloud run deploy kioku --source . --region $REGION \
 `--allow-unauthenticated` is required because Claude must reach the endpoint publicly; authentication happens inside the app (section 11). The service URL is unknown on the first deploy, so deploy once, then redeploy with the correct `PUBLIC_BASE_URL` and `ALLOWED_HOSTS`.
 
 ### 15.4 Dockerfile
+
+> Proposed changes: DEC-0023 (version as a build argument) and DEC-0024 (production by default).
 
 ```dockerfile
 FROM golang:1.27.4-bookworm AS build

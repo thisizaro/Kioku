@@ -9,6 +9,8 @@ RUN go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/kioku
 
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=build /out/kioku /kioku
+# Fail closed: production checks apply unless the environment says otherwise.
+ENV KIOKU_ENV=production
 USER nonroot:nonroot
 EXPOSE 8080
 ENTRYPOINT ["/kioku", "serve"]

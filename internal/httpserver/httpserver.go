@@ -15,9 +15,15 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/thisizaro/kioku/internal/logging"
 )
 
-const maxBodyBytes = 256 << 10
+const (
+	maxBodyBytes = 256 << 10
+	routeHealth  = "GET /healthz"
+	routeMCP     = "/mcp/u/{token}"
+)
 
 // Options are the dependencies of the HTTP handler.
 type Options struct {
@@ -31,13 +37,13 @@ type Options struct {
 func New(o Options) http.Handler {
 	mcpHandler := mcp.NewStreamableHTTPHandler(
 		func(*http.Request) *mcp.Server { return o.MCP },
-		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true},
+		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true, Logger: o.Logger},
 	)
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc(routeHealth, func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, `{"ok":true}`)
 	})
-	mux.HandleFunc("/mcp/u/{token}", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc(routeMCP, func(w http.ResponseWriter, r *http.Request) {
 		if !tokenMatches(o.SpikeToken, r.PathValue("token")) {
 			writeJSON(w, http.StatusUnauthorized, `{"error":"unauthorized"}`)
 			return
@@ -45,7 +51,7 @@ func New(o Options) http.Handler {
 		r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
 		mcpHandler.ServeHTTP(w, r)
 	})
-	return logRequests(o.Logger, checkHost(o.AllowedHosts, mux))
+	return logRequests(o.Logger, checkHost(o.AllowedHosts, o.Logger, mux))
 }
 
 // tokenMatches compares digests so neither the content nor the length leaks through timing.
@@ -62,7 +68,7 @@ func writeJSON(w http.ResponseWriter, status int, body string) {
 }
 
 // checkHost rejects unexpected Host headers, which stops DNS rebinding.
-func checkHost(allowed []string, next http.Handler) http.Handler {
+func checkHost(allowed []string, l *slog.Logger, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		host := r.Host
 		if h, _, err := net.SplitHostPort(host); err == nil {
@@ -74,36 +80,73 @@ func checkHost(allowed []string, next http.Handler) http.Handler {
 				return
 			}
 		}
+		l.WarnContext(r.Context(), "host rejected", "host", host[:min(len(host), 100)])
 		writeJSON(w, http.StatusForbidden, `{"error":"forbidden host"}`)
 	})
 }
 
 type statusRecorder struct {
 	http.ResponseWriter
-	status int
+	status  int
+	started bool
 }
 
 func (s *statusRecorder) WriteHeader(code int) {
-	s.status = code
+	s.status, s.started = code, true
 	s.ResponseWriter.WriteHeader(code)
+}
+
+func (s *statusRecorder) Write(b []byte) (int, error) {
+	s.started = true
+	return s.ResponseWriter.Write(b)
 }
 
 // Unwrap lets http.ResponseController reach the underlying writer.
 func (s *statusRecorder) Unwrap() http.ResponseWriter { return s.ResponseWriter }
 
+// logRequests writes one line per request and turns panics into a 500. It logs the matched
+// route, never the path: a mistyped connector URL still contains the token. For the same
+// reason it logs a panic's type and stack but not its value, which could hold learner text.
 func logRequests(l *slog.Logger, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+		defer func() {
+			level := slog.LevelInfo
+			attrs := []any{"method", r.Method, "route", routeLabel(r.Pattern)}
+			v := recover()
+			if v != nil {
+				level = slog.LevelError
+				attrs = append(attrs, "panic", fmt.Sprintf("%T", v), "stack", logging.PanicStack())
+				if !rec.started {
+					writeJSON(rec, http.StatusInternalServerError, `{"error":"internal error"}`)
+				}
+			}
+			attrs = append(attrs, "status", rec.status, "duration_ms", time.Since(start).Milliseconds())
+			l.Log(r.Context(), level, "request", attrs...)
+			if v != nil && rec.status != http.StatusInternalServerError {
+				panic(http.ErrAbortHandler) // the reply is already partly sent: drop the connection
+			}
+		}()
 		next.ServeHTTP(rec, r)
-		l.InfoContext(r.Context(), "request", "method", r.Method, "path", r.URL.Path,
-			"status", rec.status, "duration_ms", time.Since(start).Milliseconds())
 	})
 }
 
+func routeLabel(pattern string) string {
+	switch pattern {
+	case routeHealth:
+		return "healthz"
+	case routeMCP:
+		return "mcp"
+	}
+	return "unmatched"
+}
+
 // Serve handles requests on ln until ctx ends, then waits up to timeout for in-flight requests.
-func Serve(ctx context.Context, ln net.Listener, h http.Handler, timeout time.Duration) error {
+// Requests still running after that are cut off, which cancels their contexts.
+func Serve(ctx context.Context, ln net.Listener, h http.Handler, timeout time.Duration, l *slog.Logger) error {
 	srv := &http.Server{
+		ErrorLog:          slog.NewLogLogger(l.Handler(), slog.LevelError),
 		Handler:           h,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
@@ -117,10 +160,11 @@ func Serve(ctx context.Context, ln net.Listener, h http.Handler, timeout time.Du
 		return fmt.Errorf("serve: %w", err)
 	case <-ctx.Done():
 	}
+	l.InfoContext(ctx, "stopping", "timeout", timeout.String())
 	stop, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	defer cancel()
 	if err := srv.Shutdown(stop); err != nil {
-		return fmt.Errorf("shutdown: %w", err)
+		return errors.Join(fmt.Errorf("shutdown: %w", err), srv.Close())
 	}
 	if err := <-failed; !errors.Is(err, http.ErrServerClosed) {
 		return fmt.Errorf("serve: %w", err)

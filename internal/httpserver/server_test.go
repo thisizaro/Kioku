@@ -3,12 +3,14 @@ package httpserver
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -24,7 +26,7 @@ func handler(tok string, logs io.Writer) http.Handler {
 	return New(Options{
 		AllowedHosts: []string{"localhost", "127.0.0.1"},
 		SpikeToken:   tok,
-		MCP:          mcpserver.New("test", time.Now),
+		MCP:          mcpserver.New("test", time.Now, logging.New(logs, slog.LevelDebug)),
 		Logger:       logging.New(logs, slog.LevelDebug),
 	})
 }
@@ -149,7 +151,7 @@ func TestShutdownLetsInFlightRequestFinish(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	served := make(chan error, 1)
-	go func() { served <- Serve(ctx, ln, h, 5*time.Second) }()
+	go func() { served <- Serve(ctx, ln, h, 5*time.Second, slog.New(slog.DiscardHandler)) }()
 	body := make(chan string, 1)
 	go func() {
 		req, _ := http.NewRequestWithContext(context.Background(), "GET", "http://"+ln.Addr().String(), nil)
@@ -184,5 +186,157 @@ func TestShutdownLetsInFlightRequestFinish(t *testing.T) {
 	}
 	if err := <-served; err != nil {
 		t.Errorf("Serve returned %v", err)
+	}
+}
+
+func TestNearMissPathsNeverLogTheToken(t *testing.T) {
+	for _, path := range []string{
+		"/mcp/u//" + token, "/mcp//u/" + token, "/mcp/u/./" + token, "/MCP/u/" + token, "/mcp/" + token,
+		"/mcp/u/x/" + token, "/mcp/u%2F%2F" + token, "/mcp/u/%20" + token, "/mcp/u/%22" + token, "/" + token,
+		"/healthz/" + token,
+	} {
+		var logs bytes.Buffer
+		request(handler(token, &logs), "POST", "localhost", path, "{}")
+		if logs.Len() == 0 {
+			t.Errorf("%s: request was not logged", path)
+		}
+		if strings.Contains(logs.String(), token) {
+			t.Errorf("%s: token in logs: %s", path, logs.String())
+		}
+	}
+}
+
+func TestRequestLogNamesTheRoute(t *testing.T) {
+	for path, want := range map[string]string{
+		"/healthz": `"route":"healthz"`, "/mcp/u/wrong": `"route":"mcp"`, "/nope": `"route":"unmatched"`,
+	} {
+		var logs bytes.Buffer
+		request(handler(token, &logs), "GET", "localhost", path, "")
+		if !strings.Contains(logs.String(), want) {
+			t.Errorf("%s: want %s in %s", path, want, logs.String())
+		}
+	}
+}
+
+func TestHTTPPanicBecomes500AndIsLogged(t *testing.T) {
+	var logs bytes.Buffer
+	h := logRequests(logging.New(&logs, slog.LevelInfo), http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		panic("learner text")
+	}))
+	w := request(h, "GET", "localhost", "/healthz", "")
+	if w.Code != 500 || strings.Contains(w.Body.String(), "learner text") {
+		t.Errorf("response %d %q", w.Code, w.Body)
+	}
+	if !strings.Contains(logs.String(), `"status":500`) || !strings.Contains(logs.String(), `"severity":"ERROR"`) {
+		t.Errorf("logs: %s", logs.String())
+	}
+	if strings.Contains(logs.String(), "learner text") {
+		t.Error("panic value reached the logs")
+	}
+}
+
+func TestPingNeedsNoSessionOnAFreshInstance(t *testing.T) {
+	const call = `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"ping","arguments":{}}}`
+	for range 2 { // a new handler each time, and no initialize call
+		w := request(handler(token, io.Discard), "POST", "localhost", "/mcp/u/"+token, call)
+		if w.Code != 200 || w.Header().Get("Mcp-Session-Id") != "" ||
+			!strings.HasPrefix(w.Header().Get("Content-Type"), "application/json") ||
+			!strings.Contains(w.Body.String(), "now_utc") {
+			t.Errorf("%d %v %s", w.Code, w.Header(), w.Body)
+		}
+	}
+}
+
+func TestBodyLimitBoundary(t *testing.T) {
+	pre, post := `{"jsonrpc":"2.0","id":1,"method":"ping","params":{"x":"`, `"}}`
+	for n, want := range map[int]int{256 << 10: 200, 256<<10 + 1: 413} {
+		b := pre + strings.Repeat("a", n-len(pre)-len(post)) + post
+		if w := request(handler(token, io.Discard), "POST", "localhost", "/mcp/u/"+token, b); w.Code != want {
+			t.Errorf("%d bytes: %d, want %d", n, w.Code, want)
+		}
+	}
+}
+
+func TestRejectedHostIsExplainedInTheLog(t *testing.T) {
+	var logs bytes.Buffer
+	request(handler(token, &logs), "POST", "evil.example", "/mcp/u/"+token, "{}")
+	if !strings.Contains(logs.String(), `"host rejected"`) || !strings.Contains(logs.String(), "evil.example") {
+		t.Errorf("logs: %s", logs.String())
+	}
+	if strings.Contains(logs.String(), token) {
+		t.Error("token in logs")
+	}
+}
+
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
+func serveOn(t *testing.T, ctx context.Context, h http.Handler, d time.Duration, w io.Writer) (string, chan error) {
+	t.Helper()
+	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	served := make(chan error, 1)
+	go func() { served <- Serve(ctx, ln, h, d, logging.New(w, slog.LevelInfo)) }()
+	return "http://" + ln.Addr().String(), served
+}
+
+func TestStopTimeoutCancelsTheHandlerAndReportsIt(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	started, ended := make(chan struct{}), make(chan struct{})
+	url, served := serveOn(t, ctx, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		close(started)
+		<-r.Context().Done()
+		close(ended)
+	}), 50*time.Millisecond, io.Discard)
+	go func() {
+		req, _ := http.NewRequestWithContext(context.Background(), "GET", url, nil)
+		if resp, err := http.DefaultClient.Do(req); err == nil {
+			_ = resp.Body.Close()
+		}
+	}()
+	<-started
+	cancel()
+	if err := <-served; !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("err = %v", err)
+	}
+	select {
+	case <-ended:
+	case <-time.After(2 * time.Second):
+		t.Error("handler still running after Serve returned")
+	}
+}
+
+func TestServerErrorsGoThroughTheRedactingLogger(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	var logs lockedBuffer
+	url, served := serveOn(t, ctx, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		panic("boom /mcp/u/" + token)
+	}), time.Second, &logs)
+	req, _ := http.NewRequestWithContext(ctx, "GET", url, nil)
+	if resp, err := http.DefaultClient.Do(req); err == nil {
+		_ = resp.Body.Close()
+	}
+	cancel()
+	if err := <-served; err != nil {
+		t.Error(err)
+	}
+	if !strings.Contains(logs.String(), "/mcp/u/[redacted]") || strings.Contains(logs.String(), token) {
+		t.Errorf("logs: %s", logs.String())
 	}
 }
