@@ -60,7 +60,7 @@ migrate-down: ## roll back one migration
 	$(GO) run ./cmd/kioku migrate down
 
 docker-build: ## build the production image (needs Docker)
-	docker build -t kioku:$(VERSION) .
+	docker build --build-arg VERSION=$(VERSION) -t kioku:$(VERSION) .
 
 tools: ## install dev tools (the dev container does this on create)
 	$(GO) install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0

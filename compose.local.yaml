@@ -1,0 +1,22 @@
+# Postgres for development outside the dev container. Loopback only, own volume.
+#   docker compose -f compose.local.yaml up -d --wait
+#   export DATABASE_URL='postgres://kioku:kioku@127.0.0.1:55432/kioku?sslmode=disable'
+name: kioku-local
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: kioku
+      POSTGRES_PASSWORD: kioku
+      POSTGRES_DB: kioku
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kioku -d kioku"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+volumes:
+  pgdata:
