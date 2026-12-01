@@ -1,0 +1,41 @@
+# Dev container: a Go workspace plus a Postgres 17 for integration tests.
+# The repository is the only host directory mounted. No Docker socket, no host credentials.
+services:
+  dev:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: sleep infinity
+    volumes:
+      - ..:/workspace:cached
+      - claude-config:/home/vscode/.claude
+    environment:
+      CLAUDE_CONFIG_DIR: /home/vscode/.claude
+      TZ: Asia/Kolkata
+      GOTOOLCHAIN: local
+      KIOKU_ENV: development
+      DATABASE_URL: postgres://kioku:kioku@db:5432/kioku?sslmode=disable
+    cap_add:
+      - NET_ADMIN   # only used by the optional firewall script
+      - NET_RAW
+    depends_on:
+      db:
+        condition: service_healthy
+
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: kioku
+      POSTGRES_PASSWORD: kioku
+      POSTGRES_DB: kioku
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kioku -d kioku"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  claude-config:
+  pgdata:

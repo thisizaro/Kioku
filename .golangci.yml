@@ -1,0 +1,28 @@
+# golangci-lint v2. Same baseline as the maintainer's other Go projects, plus a few checks
+# that catch common database and HTTP mistakes. Protected file: agents do not edit it.
+version: "2"
+linters:
+  default: standard
+  enable:
+    - errorlint
+    - gosec
+    - bodyclose
+    - noctx
+    - rowserrcheck
+    - sqlclosecheck
+    - misspell
+    - unconvert
+    - errname
+    - nilerr
+  exclusions:
+    rules:
+      - path: _test\.go
+        linters: [gosec]
+formatters:
+  enable:
+    - gofmt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/thisizaro/kioku

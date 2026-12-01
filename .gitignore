@@ -1,0 +1,11 @@
+/bin/
+coverage.out
+*.test
+*.prof
+.env
+.env.*
+!.env.example
+.claude/settings.local.json
+.claude/*.local.md
+docs/decisions.jsonl.*
+.DS_Store

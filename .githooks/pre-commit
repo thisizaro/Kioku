@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# pre-commit hook: fast, deterministic checks on what is being committed.
+set -euo pipefail
+
+# 1. No em dashes in added lines (maintainer rule).
+EMDASH=$'\xe2\x80\x94'   # U+2014, written as bytes so this file has none
+if git diff --cached -U0 --no-color | grep '^+' | grep -v '^+++' | grep -qF "$EMDASH"; then
+  echo "pre-commit: staged changes add an em dash. Not allowed anywhere in this repository:" >&2
+  git diff --cached -U0 --no-color | grep -nF "$EMDASH" | head -10 >&2
+  exit 1
+fi
+
+# 2. Decision log must stay valid.
+if git diff --cached --name-only | grep -qx 'docs/decisions.jsonl'; then
+  scripts/check-decisions.sh docs/decisions.jsonl >/dev/null
+fi
+
+# 3. gofmt on staged Go files.
+go_files=$(git diff --cached --name-only --diff-filter=ACM | grep '\.go$' || true)
+if [[ -n "$go_files" ]] && command -v gofmt >/dev/null; then
+  unformatted=$(gofmt -l $go_files)
+  if [[ -n "$unformatted" ]]; then
+    echo "pre-commit: run gofmt (make fmt) on:" >&2
+    echo "$unformatted" >&2
+    exit 1
+  fi
+fi
+
+# 4. Never commit secrets files.
+if git diff --cached --name-only | grep -E '(^|/)\.env($|\.)' | grep -v '\.env\.example$' | grep -q .; then
+  echo "pre-commit: refusing to commit a .env file." >&2
+  exit 1
+fi
+exit 0

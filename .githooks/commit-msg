@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# commit-msg hook (enable with: git config core.hooksPath .githooks, done by scripts/setup-repo.sh)
+#  1. strips AI attribution lines (backstop; agents must write clean messages anyway)
+#  2. rejects em dashes (maintainer rule)
+#  3. checks the Conventional Commits subject
+set -euo pipefail
+msg_file="$1"
+
+# Co-author trailers naming Claude, Anthropic or another AI; generated-with footers; session links.
+pattern='^[[:space:]]*(co-authored-by:.*(claude|anthropic|openai|copilot|chatgpt|gpt-|gemini|cursor|[^a-z]ai[^a-z]|<ai@)|.*generated (with|by) (\[?claude|.*claude code|ai)|claude-session:|.*claude\.ai/code|🤖)'
+if grep -qiE "$pattern" "$msg_file"; then
+  tmp="$(mktemp)"
+  grep -viE "$pattern" "$msg_file" > "$tmp" || true
+  sed -e :a -e '/^[[:space:]]*$/{$d;N;ba' -e '}' "$tmp" > "$msg_file"   # trim trailing blank lines
+  rm -f "$tmp"
+  echo "commit-msg: removed AI attribution lines from the commit message (AGENTS.md: no AI attribution)." >&2
+fi
+
+EMDASH=$'\xe2\x80\x94'   # U+2014, written as bytes so this file has none
+if grep -v '^[[:space:]]*#' "$msg_file" | grep -qF "$EMDASH"; then
+  echo "commit-msg: the message contains an em dash. Not allowed; use a comma, colon or a new sentence." >&2
+  exit 1
+fi
+
+subject="$(grep -vE '^[[:space:]]*#' "$msg_file" | sed -n '/[^[:space:]]/{p;q}')"
+if [[ -z "$subject" ]]; then
+  echo "commit-msg: empty commit message." >&2
+  exit 1
+fi
+if [[ "$subject" =~ ^(Merge|Revert|fixup!|squash!) ]]; then
+  exit 0
+fi
+if ! [[ "$subject" =~ ^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([a-z0-9._/-]+\))?!?:\ .+ ]]; then
+  echo "commit-msg: subject must follow Conventional Commits, e.g. 'feat(srs): add due ranking'." >&2
+  echo "            got: $subject" >&2
+  exit 1
+fi
+if (( ${#subject} > 72 )); then
+  echo "commit-msg: subject is ${#subject} characters; keep it to 72 or fewer." >&2
+  exit 1
+fi
+exit 0
