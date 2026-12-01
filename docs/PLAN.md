@@ -6,8 +6,8 @@ Live checklist. Agents update the Status block and tick tasks as they finish the
 
 | | |
 |---|---|
-| Current milestone | M1 Core memory (planning) |
-| Current task | M1 plan and architect review |
+| Current milestone | M1 Core memory |
+| Current task | T1.1 (plan reviewed and revised) |
 | Current branch | `m1-core-memory` |
 | Last green `make check` | 2026-12-02 05:00 IST, on the tree of the next commit |
 | Last updated | 2026-12-02 05:00 IST, M0 review fixes |
@@ -66,7 +66,35 @@ Pull request description:
 
 ## M1 Core memory (branch `m1-core-memory` from `m0-spike`)
 
-Plan:
+Plan (US-1 to US-5, FR-2 to FR-7, NFR-3, 4, 5, 7, 10). Every task: tests first, seen red, `make check`, `qa-engineer`, one commit that also carries its records.
+
+Constraints: section 8.2 limits in runes; 1 to 30 items per array; user id from the context in every query; no ids in output except `session_id`; only `store/postgres` imports pgx; local dates through `domain`; no learner text or paths in logs.
+
+| Task | Files and interfaces | Tests written first |
+|---|---|---|
+| T1.1 | `clock.Clock{Now() time.Time}`, `clock.Real`, `clock.Fixed(t)`; `domain.KiokuError{Field, Message}`; `mcpserver` `tool_call` middleware (tool, user_id, session_id, ok, duration_ms; unexpected errors at ERROR, client sees "internal error"); clock replaces `time.Now` in both servers | one line per call; tool error logged, its text not sent; `KiokuError` text is sent; no arguments in logs |
+| T1.2 | `migrations/00001_core.sql`, `embed.go`; `store` interfaces, `ErrNotFound`, `ErrDuplicate`; `postgres.Open` (MaxConns 5, QueryExecModeExec); `kioku migrate up/down/status` on `DATABASE_URL_DIRECT`, else `DATABASE_URL`; `/readyz` with 2s ping; each test package in its own schema | up, down, up; unset `DATABASE_URL` fails loudly; readyz 503 when the database is gone |
+| T1.3 | `auth.Generate`, `Hash(pepper, token)`, `Resolver.Resolve(ctx, token) (uuid, error)`, `WithUser`, `UserID(ctx)`; `user create`, `token rotate`; per-user rate limit (60 per minute, 429); request deadline 25s; `SPIKE_TOKEN` removed | known HMAC vector; unknown and revoked 401; last_used_at at most once a minute; URL printed once, raw token not stored; 61st call 429 and another user unaffected; deadline cancels the tool context |
+| T1.4 | `domain.LocalDate`, `StartOfDay(date, loc)`, cached `Location(name)`; `japanese.NormalizeSurface`, `NormalizeReading`, `RomajiToHiragana` | 16.3 time and word cases; a zone with a DST gap at midnight; empty after normalisation |
+| T1.5 | `srs.NewScheduler`, `RatingFor`, `Review(card, now, result) (card, log, error)`, `Rank(cards, now, cap)` | 9.3 sequence with fuzz off (3, 14, 2, 5, 10, 20 days); order by retrievability then lapses then due; woven at stability 21; never Easy |
+| T1.6 | `app.Sessions.Resolve`, `Start`, `Close`, `AutoClose`; `domain.Streak(days, today)`; `memstore` and `postgres` run one shared contract suite | 90 min and 3 h edges to the second; implicit start; foreign `session_id` is not found; midnight lesson; threshold 5 min, 3 reviews or 1 word; alive until local midnight |
+| T1.7 | `app.Words.Add`, `Search`; `app.Reviews.Record` (savepoint per review) | AC-3.1, 3.2; duplicate keeps the card; unknown does not fail the call; `%` and `_` escaped; same word twice in one call; another user's word unknown; two concurrent identical reviews record one |
+| T1.8 | `app.Context.Bundle`; `mcpserver/format.go` | golden text for a seeded user, 1,500 characters or fewer; due cap 10 voice and 15 text; empty learner; `max_reviews` 0 |
+| T1.9 | five tools, `Validate()`, `app.EndSession` in one transaction; `ping` removed | every limit at and one past it, in runes; e2e per tool; failure injected after each step leaves nothing; second call changes the summary only; concurrent `end_session` |
+| T1.10 | `instructions.md` (section 10 without M2 and M3 parts), tool list golden | under 900 words; names only tools that exist; golden |
+
+Judgement calls for review: `plan_unit_id` columns and their foreign keys are added by the M3 migration, because `plan_units` does not exist in M1; `memstore` and Postgres share one contract suite so the fake cannot drift.
+
+Review focus (each is a test above): a word that normalises to nothing; two identical calls at the same moment; a session id from another user; a lesson across local midnight; the same word twice in one call.
+
+Architect review (changes required, all adopted; DEC-0026 to DEC-0030). These override the table:
+
+- **T1.1** `addTool` wrapper maps handler errors to `KiokuError` text or "internal error"; middleware writes the `tool_call` line from a mutable call record in the context and never logs schema error text (test with a marker word). `user_id` is asserted in T1.3.
+- **T1.2** `store.DB.InTx(ctx, func(ctx, Tx) error) error`, `Tx.Savepoint`; contract suite covers outer rollback, savepoint rollback then continued use, and fault injection, for both stores. Seed helpers for T1.6. Exec mode pitfalls, each with a round-trip test: jsonb as string, dates as string with `::date`, uuid, microsecond timestamps. No extension. goose and `pgx/stdlib` stay in `store/postgres`.
+- **T1.3** also Bearer header, `token revoke`, one token per label, user and profile and token in one transaction, config fields with their rules (`migrate` needs only the database URL). Deadline in MCP middleware, tested over real HTTP. Updates the README and Needs the maintainer item 1 when `SPIKE_TOKEN` goes.
+- **T1.4** normalisation loops until stable (idempotence test, `「探す」。`, `( 探す )`); romaji: lower case, macrons, `nn` before a vowel or y, `konnichiwa` through a は candidate.
+- **T1.5** `srs.Review(card, now, result, loc)`; tests at 05:30 IST, `now` before the last review, and near the 365 cap with fuzz on. New cards have retrievability 0, so they rank first: intended, pinned by a test.
+- **T1.6** concurrent implicit start opens one session. **T1.7** overlapping word lists in reverse order do not deadlock; dedupe by `surface_norm` before the upsert. **T1.8** repeatable read, separate count. **T1.9** retry without id (with and without a start), `auto_closed` to `closed`, kept minutes, `mistakes` sent to M1.
 
 Carried over from the M0 reviews:
 
