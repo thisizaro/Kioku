@@ -12,9 +12,9 @@ import (
 	"os/signal"
 	"strconv"
 	"syscall"
-	"time"
 	_ "time/tzdata" // embeds the tz database, so zones load on any base image
 
+	"github.com/thisizaro/kioku/internal/clock"
 	"github.com/thisizaro/kioku/internal/config"
 	"github.com/thisizaro/kioku/internal/httpserver"
 	"github.com/thisizaro/kioku/internal/logging"
@@ -67,8 +67,9 @@ func serve(ctx context.Context, getenv func(string) string, logs io.Writer) erro
 	handler := httpserver.New(httpserver.Options{
 		AllowedHosts: cfg.AllowedHosts,
 		SpikeToken:   cfg.SpikeToken,
-		MCP:          mcpserver.New(version, time.Now, logger),
+		MCP:          mcpserver.New(version, clock.Real{}, logger),
 		Logger:       logger,
+		Clock:        clock.Real{},
 	})
 	logger.InfoContext(ctx, "listening", "port", cfg.Port, "version", version, "env", cfg.Env, "allowed_hosts", cfg.AllowedHosts)
 	return httpserver.Serve(ctx, ln, handler, cfg.ShutdownTimeout, logger)

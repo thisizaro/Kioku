@@ -7,10 +7,10 @@ Live checklist. Agents update the Status block and tick tasks as they finish the
 | | |
 |---|---|
 | Current milestone | M1 Core memory |
-| Current task | T1.1 (plan reviewed and revised) |
+| Current task | T1.2 Database |
 | Current branch | `m1-core-memory` |
-| Last green `make check` | 2026-12-02 05:00 IST, on the tree of the next commit |
-| Last updated | 2026-12-02 05:00 IST, M0 review fixes |
+| Last green `make check` | 2026-12-02 05:10 IST, on the tree of the next commit |
+| Last updated | 2026-12-02 05:10 IST, T1.1 done |
 
 ## Needs the maintainer
 
@@ -99,9 +99,10 @@ Architect review (changes required, all adopted; DEC-0026 to DEC-0030). These ov
 Carried over from the M0 reviews:
 
 - T1.1: `internal/clock` replaces `time.Now` in `httpserver` and `mcpserver`; the `tool_call` wrapper logs tool errors at ERROR.
+- T1.3: JSON-RPC batches reached about 1,900 concurrent handlers in one POST, so the limit counts calls in the MCP middleware or rejects array bodies.
 - T1.3 or T1.9: rate limit (ARCHITECTURE 11.4) has no task of its own; a per-request deadline below the 30s write timeout, proven to cancel the tool context.
 
-- [ ] T1.1 Clock, errors, logging details
+- [x] T1.1 Clock, errors, logging details: security findings fixed; QA predictions run as mutants (INC-0007)
 - [ ] T1.2 Database (migration 00001, goose, pgx pool, store interfaces, integration harness)
 - [ ] T1.3 Tokens and users
 - [ ] T1.4 Time and normalisation

@@ -16,6 +16,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/thisizaro/kioku/internal/clock"
 	"github.com/thisizaro/kioku/internal/logging"
 )
 
@@ -31,6 +32,7 @@ type Options struct {
 	SpikeToken   string
 	MCP          *mcp.Server
 	Logger       *slog.Logger
+	Clock        clock.Clock
 }
 
 // New returns the complete handler.
@@ -51,7 +53,7 @@ func New(o Options) http.Handler {
 		r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
 		mcpHandler.ServeHTTP(w, r)
 	})
-	return logRequests(o.Logger, checkHost(o.AllowedHosts, o.Logger, mux))
+	return logRequests(o.Logger, o.Clock, checkHost(o.AllowedHosts, o.Logger, mux))
 }
 
 // tokenMatches compares digests so neither the content nor the length leaks through timing.
@@ -107,9 +109,9 @@ func (s *statusRecorder) Unwrap() http.ResponseWriter { return s.ResponseWriter 
 // logRequests writes one line per request and turns panics into a 500. It logs the matched
 // route, never the path: a mistyped connector URL still contains the token. For the same
 // reason it logs a panic's type and stack but not its value, which could hold learner text.
-func logRequests(l *slog.Logger, next http.Handler) http.Handler {
+func logRequests(l *slog.Logger, c clock.Clock, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		start := time.Now()
+		start := c.Now()
 		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 		defer func() {
 			level := slog.LevelInfo
@@ -122,7 +124,7 @@ func logRequests(l *slog.Logger, next http.Handler) http.Handler {
 					writeJSON(rec, http.StatusInternalServerError, `{"error":"internal error"}`)
 				}
 			}
-			attrs = append(attrs, "status", rec.status, "duration_ms", time.Since(start).Milliseconds())
+			attrs = append(attrs, "status", rec.status, "duration_ms", clock.Millis(c, start))
 			l.Log(r.Context(), level, "request", attrs...)
 			if v != nil && rec.status != http.StatusInternalServerError {
 				panic(http.ErrAbortHandler) // the reply is already partly sent: drop the connection

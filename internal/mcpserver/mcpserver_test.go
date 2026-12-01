@@ -9,17 +9,20 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/thisizaro/kioku/internal/clock"
 )
 
 func TestToolPanicBecomesAnErrorAndServerSurvives(t *testing.T) {
 	var logs bytes.Buffer
 	boom := true
-	s := New("test", func() time.Time {
+	s, reg := newServer("test", clock.Real{}, slog.New(slog.NewJSONHandler(&logs, nil)))
+	addTool(reg, &mcp.Tool{Name: "probe", Description: "d"}, func(context.Context, probeIn) (string, probeOut, error) {
 		if boom {
 			panic("learner text")
 		}
-		return time.Unix(0, 0)
-	}, slog.New(slog.NewJSONHandler(&logs, nil)))
+		return "fine", probeOut{OK: true}, nil
+	})
 	ctx := context.Background()
 	ct, st := mcp.NewInMemoryTransports()
 	ss, err := s.Connect(ctx, st, nil)
@@ -32,14 +35,14 @@ func TestToolPanicBecomesAnErrorAndServerSurvives(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = cs.Close() }()
-	if _, err = cs.CallTool(ctx, &mcp.CallToolParams{Name: "ping"}); err == nil || strings.Contains(err.Error(), "learner text") {
+	if _, err = cs.CallTool(ctx, &mcp.CallToolParams{Name: "probe", Arguments: probeIn{Word: "x"}}); err == nil || strings.Contains(err.Error(), "learner text") {
 		t.Errorf("err = %v", err)
 	}
 	if !strings.Contains(logs.String(), "panic") || strings.Contains(logs.String(), "learner text") {
 		t.Errorf("logs: %s", logs.String())
 	}
 	boom = false
-	if _, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "ping"}); err != nil {
+	if _, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "probe", Arguments: probeIn{Word: "x"}}); err != nil {
 		t.Errorf("server did not survive: %v", err)
 	}
 }
@@ -55,7 +58,7 @@ func TestPingAtISTMidnight(t *testing.T) {
 		}
 		ctx := context.Background()
 		st, ct := mcp.NewInMemoryTransports()
-		s := New("t", func() time.Time { return now.In(time.FixedZone("x", -8*3600)) }, slog.New(slog.DiscardHandler))
+		s := New("t", clockFunc(func() time.Time { return now.In(time.FixedZone("x", -8*3600)) }), slog.New(slog.DiscardHandler))
 		if _, err := s.Connect(ctx, st, nil); err != nil {
 			t.Fatal(err)
 		}
@@ -71,6 +74,9 @@ func TestPingAtISTMidnight(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if text := r.Content[0].(*mcp.TextContent).Text; !strings.Contains(text, utc) || !strings.Contains(text, want) {
+			t.Errorf("text %q", text)
+		}
 		m, _ := r.StructuredContent.(map[string]any)
 		if m["now_utc"] != utc || m["now_ist"] != want {
 			t.Errorf("%v", m)
@@ -78,3 +84,7 @@ func TestPingAtISTMidnight(t *testing.T) {
 		_ = c.Close()
 	}
 }
+
+type clockFunc func() time.Time
+
+func (f clockFunc) Now() time.Time { return f() }

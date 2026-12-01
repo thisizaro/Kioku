@@ -16,6 +16,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/thisizaro/kioku/internal/clock"
 	"github.com/thisizaro/kioku/internal/logging"
 	"github.com/thisizaro/kioku/internal/mcpserver"
 )
@@ -26,8 +27,9 @@ func handler(tok string, logs io.Writer) http.Handler {
 	return New(Options{
 		AllowedHosts: []string{"localhost", "127.0.0.1"},
 		SpikeToken:   tok,
-		MCP:          mcpserver.New("test", time.Now, logging.New(logs, slog.LevelDebug)),
+		MCP:          mcpserver.New("test", clock.Real{}, logging.New(logs, slog.LevelDebug)),
 		Logger:       logging.New(logs, slog.LevelDebug),
+		Clock:        clock.Real{},
 	})
 }
 
@@ -215,7 +217,7 @@ func TestRequestLogNamesTheRoute(t *testing.T) {
 
 func TestHTTPPanicBecomes500AndIsLogged(t *testing.T) {
 	var logs bytes.Buffer
-	h := logRequests(logging.New(&logs, slog.LevelInfo), http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+	h := logRequests(logging.New(&logs, slog.LevelInfo), clock.Real{}, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		panic("learner text")
 	}))
 	w := request(h, "GET", "localhost", "/healthz", "")
@@ -333,5 +335,21 @@ func TestServerErrorsGoThroughTheRedactingLogger(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), "/mcp/u/[redacted]") || strings.Contains(logs.String(), token) {
 		t.Errorf("logs: %s", logs.String())
+	}
+}
+
+type stepClock struct{ t time.Time }
+
+func (c *stepClock) Now() time.Time {
+	c.t = c.t.Add(7 * time.Millisecond)
+	return c.t
+}
+
+func TestRequestDurationComesFromTheClock(t *testing.T) {
+	var logs bytes.Buffer
+	h := logRequests(logging.New(&logs, slog.LevelInfo), &stepClock{}, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	request(h, "GET", "localhost", "/healthz", "")
+	if !strings.Contains(logs.String(), `"duration_ms":7`) {
+		t.Errorf("logs %s", logs.String())
 	}
 }

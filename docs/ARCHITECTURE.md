@@ -1394,7 +1394,7 @@ kioku/
 - Business logic never imports a database driver. `app` depends on `store` interfaces; only `store/postgres` imports pgx.
 - Read configuration through `internal/config`, not `os.Getenv` scattered around.
 - Every function that needs "now" takes a `clock.Clock` (or a `now time.Time` argument). All "today" math goes through `internal/domain` helpers with the user's `*time.Location`.
-- Errors: stores return sentinel errors (`store.ErrNotFound`, `store.ErrDuplicate`); `app` wraps with context (`fmt.Errorf("record review %q: %w", word, err)`); `mcpserver` turns `*domain.KiokuError` into a user-facing `isError` result and logs unexpected errors with context. No silently ignored errors (errcheck is on).
+- Errors: stores return sentinel errors (`store.ErrNotFound`, `store.ErrDuplicate`); `app` wraps with context (`fmt.Errorf("record review %q: %w", word, err)`); `mcpserver` turns `*domain.KiokuError` into a user-facing `isError` result and logs unexpected errors with context. No silently ignored errors (errcheck is on). (Proposed change: DEC-0031; logs carry error types, never error text.)
 - `context.Context` first in every exported function that does I/O.
 - Tests: table-driven, stdlib `testing` only. Fakes for app tests; real Postgres for store and e2e tests behind `//go:build integration`, because fakes don't reproduce real database behaviour.
 - A defect found and not fixed in the same change gets a failing test under the build tag `defect` (`TestDefect_...`), so the main suite stays green while the defect stays visible.

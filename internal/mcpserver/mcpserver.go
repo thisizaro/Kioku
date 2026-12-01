@@ -3,14 +3,13 @@ package mcpserver
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/thisizaro/kioku/internal/logging"
+	"github.com/thisizaro/kioku/internal/clock"
 )
 
 const instructions = "Kioku is the learner's long-term memory for Japanese. " +
@@ -20,44 +19,33 @@ var ist = time.FixedZone("IST", 5*60*60+30*60)
 
 type pingIn struct{}
 
+func (pingIn) Validate() error { return nil }
+
 type pingOut struct {
 	NowUTC string `json:"now_utc"`
 	NowIST string `json:"now_ist"`
 }
 
-// New returns an MCP server. now supplies the current time.
-func New(version string, now func() time.Time, l *slog.Logger) *mcp.Server {
-	s := mcp.NewServer(&mcp.Implementation{Name: "kioku", Version: version},
-		&mcp.ServerOptions{Instructions: instructions})
-	s.AddReceivingMiddleware(recoverPanics(l))
-	mcp.AddTool(s, &mcp.Tool{
+// New returns the MCP server with every tool.
+func New(version string, c clock.Clock, l *slog.Logger) *mcp.Server {
+	s, reg := newServer(version, c, l)
+	addTool(reg, &mcp.Tool{
 		Name:        "ping",
 		Title:       "Check the connection",
 		Description: "Returns the server time in UTC and IST.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
-	}, func(context.Context, *mcp.CallToolRequest, pingIn) (*mcp.CallToolResult, pingOut, error) {
-		t := now()
-		return nil, pingOut{
-			NowUTC: t.UTC().Format(time.RFC3339),
-			NowIST: t.In(ist).Format(time.RFC3339),
-		}, nil
+	}, func(context.Context, pingIn) (string, pingOut, error) {
+		t := c.Now()
+		out := pingOut{NowUTC: t.UTC().Format(time.RFC3339), NowIST: t.In(ist).Format(time.RFC3339)}
+		return fmt.Sprintf("Kioku is reachable. %s UTC, %s IST", out.NowUTC, out.NowIST), out, nil
 	})
 	return s
 }
 
-// recoverPanics keeps one failing call from stopping the process: the SDK runs handlers on
-// their own goroutines, where HTTP middleware cannot recover.
-func recoverPanics(l *slog.Logger) mcp.Middleware {
-	return func(next mcp.MethodHandler) mcp.MethodHandler {
-		return func(ctx context.Context, method string, req mcp.Request) (res mcp.Result, err error) {
-			defer func() {
-				if v := recover(); v != nil {
-					l.ErrorContext(ctx, "mcp panic", "method", method,
-						"panic", fmt.Sprintf("%T", v), "stack", logging.PanicStack())
-					res, err = nil, errors.New("internal error")
-				}
-			}()
-			return next(ctx, method, req)
-		}
-	}
+func newServer(version string, c clock.Clock, l *slog.Logger) (*mcp.Server, *registry) {
+	s := mcp.NewServer(&mcp.Implementation{Name: "kioku", Version: version},
+		&mcp.ServerOptions{Instructions: instructions})
+	reg := &registry{server: s, names: map[string]bool{}}
+	s.AddReceivingMiddleware(logCalls(reg, c, l))
+	return s, reg
 }
