@@ -145,16 +145,11 @@ func TestShutdownLetsInFlightRequestFinish(t *testing.T) {
 		<-release
 		_, _ = io.WriteString(w, "done")
 	})
-	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
 	ctx, cancel := context.WithCancel(context.Background())
-	served := make(chan error, 1)
-	go func() { served <- Serve(ctx, ln, h, 5*time.Second, slog.New(slog.DiscardHandler)) }()
+	url, served := serveOn(t, ctx, h, 5*time.Second, io.Discard)
 	body := make(chan string, 1)
 	go func() {
-		req, _ := http.NewRequestWithContext(context.Background(), "GET", "http://"+ln.Addr().String(), nil)
+		req, _ := http.NewRequestWithContext(context.Background(), "GET", url, nil)
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			body <- err.Error()
@@ -168,7 +163,7 @@ func TestShutdownLetsInFlightRequestFinish(t *testing.T) {
 	cancel()
 	// Wait until new connections are refused, so the server is really stopping.
 	for {
-		c, err := (&net.Dialer{}).DialContext(context.Background(), "tcp", ln.Addr().String())
+		c, err := (&net.Dialer{}).DialContext(context.Background(), "tcp", strings.TrimPrefix(url, "http://"))
 		if err != nil {
 			break
 		}

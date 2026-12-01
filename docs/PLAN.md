@@ -6,9 +6,9 @@ Live checklist. Agents update the Status block and tick tasks as they finish the
 
 | | |
 |---|---|
-| Current milestone | M0 Spike (review findings fixed, closing) |
-| Current task | M0 close: code-simplifier pass, pull request description |
-| Current branch | `m0-spike` |
+| Current milestone | M1 Core memory (planning) |
+| Current task | M1 plan and architect review |
+| Current branch | `m1-core-memory` |
 | Last green `make check` | 2026-12-02 05:00 IST, on the tree of the next commit |
 | Last updated | 2026-12-02 05:00 IST, M0 review fixes |
 
@@ -54,7 +54,15 @@ Plan (covers FR-1, NFR-9, NFR-10; written after the code, see INC-0004):
 - [x] T0.3 Dockerfile: 67cb145, image built and probed; README documents running it
 - [ ] T0.4 [human] Deploy and test in Claude
 
-Pull request description: (agent writes at milestone close)
+Pull request description:
+
+> **M0: spike MCP server**
+>
+> One stateless MCP endpoint with a `ping` tool, to find out whether Claude can call a custom connector from web, phone and voice mode. Includes the host check, token check, 256 KB body limit, JSON logs without paths, panic containment, graceful stop, the distroless image and a local Postgres.
+>
+> Decisions to review: DEC-0021 to DEC-0025. INC-0005 is worth reading: a token could reach the logs, fixed before any deploy.
+>
+> Test: `make check`, then the README section "Run the image". Deploy and phone tests are item 1 under Needs the maintainer.
 
 ## M1 Core memory (branch `m1-core-memory` from `m0-spike`)
 
