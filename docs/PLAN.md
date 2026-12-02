@@ -7,10 +7,10 @@ Live checklist. Agents update the Status block and tick tasks as they finish the
 | | |
 |---|---|
 | Current milestone | M3 Plan, progress, dashboard |
-| Current task | T3.3 and T3.4 Dashboard |
+| Current task | M3 close: reviews running |
 | Current branch | `m3-plan-progress` (from `m2-learner-model`) |
-| Last green `make check` | 2026-12-02 15:25 IST, with `make test-integration` and `make cover` (app 91.0%, total 89.0%), on 4ada600 |
-| Last updated | 2026-12-02 15:25 IST, T3.1, T3.2 and T3.6 done; M2 review fixed |
+| Last green `make check` | 2026-12-02 15:38 IST, with `make test-integration`, on fba27f2 |
+| Last updated | 2026-12-02 15:39 IST, all M3 agent tasks done; milestone reviews running |
 
 ## Needs the maintainer
 
@@ -160,15 +160,24 @@ Plan:
 
 Pull request description:
 
+> **M2: learner model**
+>
+> Kioku now remembers how the learner goes wrong and how to teach them. log_mistakes tracks recurring error patterns (not one-off slips) until three correct uses in a row mark them fixed, and a later error reopens them; start_session leads with the patterns to work on. update_profile (and profile_updates inside end_session) stores onboarding answers, dated teaching notes, interests, speech-recognition quirks, goal and deadline, and start_session asks for onboarding until level and goal are known. The teaching protocol sent to Claude covers all of it.
+>
+> Note: three defects found by the M2 review (end_session retries re-applying mistakes and note appends, fixed keys leaving known_pattern_keys, a quirk cap with no way out) are fixed on the M3 branch (DEC-0044, INC-0010), not here.
+>
+> Decisions to review: DEC-0041, DEC-0042. Test: as M1; e2e covers the 8 tools.
+
+
 ## M3 Plan, progress, dashboard (branch `m3-plan-progress` from `m2-learner-model`)
 
 Plan:
 
-- [x] T3.1 Course plan: 4ada600. Migration 00004 (00003 holds M2), domain rules, set_course_plan, course in start_session, unit_completed with one unit per lesson, words and sessions linked (DEC-0043)
+- [x] T3.1 Course plan: 4ada600, review fixes in d417736 (an auto-closed lesson was treated as a retry, INC-0010; plan retry and start_date bounds, INC-0011). Migration 00004 (00003 holds M2), domain rules, set_course_plan, course in start_session, unit_completed with one unit per lesson, words and sessions linked (DEC-0043)
 - [x] T3.2 Progress: 4ada600. app.Progress and get_progress on both stores. `kioku seed-dev` not built: the app tests seed their own data
-- [ ] T3.3 Dashboard shell (login, layout, Today page)
-- [ ] T3.4 Dashboard pages (words, mistakes, plan, sessions)
-- [ ] T3.5 report and export commands; runbooks
+- [x] T3.3 Dashboard shell: faa5616 (wired into serve in fba27f2). Signed stateless cookie, Origin check, failed-login budget, strict CSP with no scripts (DEC-0045)
+- [x] T3.4 Dashboard pages: faa5616. Today, words (search and 4 filters), mistakes, plan, lessons with inline SVG sparklines; read-only app read models on both stores
+- [x] T3.5 report and export, runbooks: fba27f2, built by a developer agent and reviewed. Report from the database plus a log filter; versioned JSON export (DEC-0046)
 - [x] T3.6 Instructions: course plan and progress: 4ada600, tested to name only real tools and fields
 - [ ] T3.7 [human] Acceptance A7 and A8; create the real 12-week plan
 
