@@ -1,0 +1,12 @@
+{{define "content"}}
+<section class="card narrow">
+  <h1>記憶 Kioku</h1>
+  <p>Paste your dashboard token. It was shown once when your account was created; <code>kioku token rotate --label dashboard</code> makes a new one.</p>
+  {{if .}}<p class="error" role="alert">{{.}}</p>{{end}}
+  <form method="post" action="/app/login">
+    <label for="token">Dashboard token</label>
+    <input id="token" name="token" type="password" autocomplete="current-password" required>
+    <button>Sign in</button>
+  </form>
+</section>
+{{end}}

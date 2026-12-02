@@ -586,3 +586,23 @@ func TestReadinessDoesNotCacheACancelledCheck(t *testing.T) {
 		t.Errorf("a cancelled check was cached: %d after %d checks", w.Code, calls)
 	}
 }
+
+func TestDashboardIsMountedUnderApp(t *testing.T) {
+	var logs bytes.Buffer
+	dash := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, "dashboard "+r.URL.Path) })
+	h := New(Options{AllowedHosts: []string{"localhost"}, Logger: logging.New(&logs, slog.LevelInfo), Clock: clock.Real{}, Dashboard: dash,
+		MCP: mcpserver.New("test", clock.Real{}, logging.New(io.Discard, slog.LevelInfo))})
+	for _, path := range []string{"/app", "/app/words", "/app/static/style.css"} {
+		logs.Reset()
+		w := request(h, "GET", "localhost", path, "")
+		if w.Code != http.StatusOK || w.Body.String() != "dashboard "+path || !strings.Contains(logs.String(), `"route":"dashboard"`) {
+			t.Errorf("%s: %d %q %s", path, w.Code, w.Body.String(), logs.String())
+		}
+	}
+	if w := request(h, "GET", "evil.example", "/app", ""); w.Code == http.StatusOK {
+		t.Error("the host check does not cover the dashboard")
+	}
+	if w := request(handler(token, io.Discard), "GET", "localhost", "/app", ""); w.Code != http.StatusNotFound {
+		t.Errorf("without a dashboard: %d", w.Code)
+	}
+}

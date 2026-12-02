@@ -28,6 +28,7 @@ type Config struct {
 	ShutdownTimeout time.Duration
 	DatabaseURL     string // pooled connection string
 	TokenPepper     string // HMAC key for stored tokens
+	SessionSecret   string // HMAC key for dashboard cookies
 	PublicBaseURL   string // printed in connector URLs, without a trailing slash
 	DefaultTimezone string // for new learners
 	RateLimitPerMin int    // tool calls per learner per minute
@@ -41,6 +42,7 @@ func Load(getenv func(string) string) (Config, error) {
 		Port:            8080,
 		ShutdownTimeout: 8 * time.Second,
 		TokenPepper:     getenv("TOKEN_PEPPER"),
+		SessionSecret:   getenv("SESSION_SECRET"),
 		PublicBaseURL:   "http://localhost:8080",
 		DefaultTimezone: "Asia/Kolkata",
 		RateLimitPerMin: 60,
@@ -90,6 +92,9 @@ func Load(getenv func(string) string) (Config, error) {
 	if t := c.TokenPepper; t != "" && (len(t) < minSecretLen || strings.Trim(t, tokenAlphabet) != "") {
 		errs = append(errs, fmt.Errorf("TOKEN_PEPPER needs at least %d characters from A-Z a-z 0-9 - _ (check for a trailing newline)", minSecretLen))
 	}
+	if t := c.SessionSecret; t != "" && (len(t) < minSecretLen || strings.Trim(t, tokenAlphabet) != "") {
+		errs = append(errs, fmt.Errorf("SESSION_SECRET needs at least %d characters from A-Z a-z 0-9 - _ (check for a trailing newline)", minSecretLen))
+	}
 	if v := getenv("RATE_LIMIT_PER_MIN"); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil || n < 1 || n > 10000 {
@@ -128,6 +133,9 @@ func Load(getenv func(string) string) (Config, error) {
 		}
 		if c.TokenPepper == "" {
 			errs = append(errs, errors.New("TOKEN_PEPPER is required in production"))
+		}
+		if c.SessionSecret == "" {
+			errs = append(errs, errors.New("SESSION_SECRET is required in production"))
 		}
 		if !strings.HasPrefix(c.PublicBaseURL, "https://") {
 			errs = append(errs, errors.New("PUBLIC_BASE_URL must be an https URL in production"))

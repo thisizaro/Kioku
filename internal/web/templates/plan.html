@@ -1,0 +1,19 @@
+{{define "content"}}
+{{if .}}
+<h1>{{.Title}}</h1>
+<p class="muted">{{.Goal}} · {{date .Start}} to {{date .End}}</p>
+<ol class="units">
+{{range .Units}}
+<li class="card unit {{.Status}}">
+  <h2>Week {{.Week}}: {{.Situation}} <span class="tag">{{.Status}}</span></h2>
+  <p>{{.CanDo}}</p>
+  {{if .GrammarPoints}}<p class="muted">Grammar: {{join .GrammarPoints ", "}}</p>{{end}}
+  <p class="muted">Checkpoint: {{.Checkpoint}} · {{.TargetWords}} words{{with date .CompletedOn}} · done {{.}}{{end}}</p>
+</li>
+{{end}}
+</ol>
+{{else}}
+<h1>Plan</h1>
+<section class="card"><p>No course plan yet. Ask Claude to design one with you.</p></section>
+{{end}}
+{{end}}

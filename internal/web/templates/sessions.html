@@ -1,0 +1,22 @@
+{{define "content"}}
+<h1>Lessons</h1>
+{{if .Rows}}
+<section class="sparks">
+  <figure>
+    <figcaption>Longest Japanese stretch</figcaption>
+    {{if .Stretch.Empty}}<p class="muted">Not reported yet.</p>{{else}}<svg viewBox="-2 -2 104 24" role="img" aria-label="Longest Japanese stretch over time"><polyline points="{{.Stretch.Points}}"/></svg>{{end}}
+  </figure>
+  <figure>
+    <figcaption>English switches</figcaption>
+    {{if .Switches.Empty}}<p class="muted">Not reported yet.</p>{{else}}<svg viewBox="-2 -2 104 24" role="img" aria-label="English switches over time"><polyline points="{{.Switches.Points}}"/></svg>{{end}}
+  </figure>
+</section>
+{{range .Rows}}
+<section class="card">
+  <h2>{{date .Date}} · {{.Minutes}} min · {{.Mode}}{{if eq .Status "auto_closed"}} <span class="tag">not saved by Claude</span>{{end}}</h2>
+  {{if .Summary}}<p>{{.Summary}}</p>{{end}}
+  <p class="muted">Japanese stretch {{minutes .Stretch}} min · English switches {{count .Switches}}</p>
+</section>
+{{end}}
+{{else}}<p>No lessons in the last 90 days.</p>{{end}}
+{{end}}

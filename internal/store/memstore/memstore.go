@@ -937,3 +937,54 @@ func (t *tx) MistakeTally(ctx context.Context, userID uuid.UUID, since time.Time
 	}
 	return open, fixed, nil
 }
+
+func (t *tx) ListWords(ctx context.Context, userID uuid.UUID, f store.WordFilter, limit int) ([]store.WordCard, int, error) {
+	if err := t.check(ctx); err != nil {
+		return nil, 0, err
+	}
+	var hits []store.WordCard
+	for _, c := range t.data.cards {
+		w, ok := t.data.words[c.WordID]
+		if c.UserID != userID || !ok {
+			continue
+		}
+		match := true
+		switch f.Kind {
+		case "due":
+			match = c.Due.Before(f.DueBefore)
+		case "learning":
+			match = c.State == 1 || c.State == 3
+		case "mature":
+			match = c.State == 2 && c.Stability >= f.MatureStability
+		case "lapsed":
+			match = c.Lapses > 0
+		}
+		if match {
+			hits = append(hits, store.WordCard{Word: w, Card: c})
+		}
+	}
+	slices.SortFunc(hits, func(a, b store.WordCard) int {
+		if f.Kind == "due" {
+			return cmp.Or(a.Card.Due.Compare(b.Card.Due), strings.Compare(a.Card.ID.String(), b.Card.ID.String()))
+		}
+		return cmp.Or(b.Word.CreatedAt.Compare(a.Word.CreatedAt), strings.Compare(a.Word.ID.String(), b.Word.ID.String()))
+	})
+	return slices.Clone(hits[:min(len(hits), max(limit, 0))]), len(hits), nil
+}
+
+func (t *tx) ListMistakes(ctx context.Context, userID uuid.UUID, limit int) ([]store.MistakePattern, error) {
+	if err := t.check(ctx); err != nil {
+		return nil, err
+	}
+	rank := map[string]int{"active": 0, "improving": 1, "fixed": 2}
+	var out []store.MistakePattern
+	for _, p := range t.data.mistakes {
+		if p.UserID == userID {
+			out = append(out, p)
+		}
+	}
+	slices.SortFunc(out, func(a, b store.MistakePattern) int {
+		return cmp.Or(cmp.Compare(rank[a.Status], rank[b.Status]), b.LastSeenAt.Compare(a.LastSeenAt), strings.Compare(a.Key, b.Key))
+	})
+	return out[:min(len(out), max(limit, 0))], nil
+}

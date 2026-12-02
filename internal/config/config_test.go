@@ -79,7 +79,7 @@ func TestRejectsUnusableValues(t *testing.T) {
 
 func TestBoundaries(t *testing.T) {
 	prod := func(n int) map[string]string {
-		return map[string]string{"KIOKU_ENV": "production", "ALLOWED_HOSTS": "a.example", "TOKEN_PEPPER": strings.Repeat("a", n), "DATABASE_URL": "postgres://h/d", "PUBLIC_BASE_URL": "https://a.example"}
+		return map[string]string{"KIOKU_ENV": "production", "ALLOWED_HOSTS": "a.example", "TOKEN_PEPPER": strings.Repeat("a", n), "SESSION_SECRET": strings.Repeat("s", 32), "DATABASE_URL": "postgres://h/d", "PUBLIC_BASE_URL": "https://a.example"}
 	}
 	for _, c := range []struct {
 		vars map[string]string
@@ -119,7 +119,7 @@ func TestDatabaseURLs(t *testing.T) {
 			t.Errorf("err = %v", err)
 		}
 	}
-	prod := map[string]string{"KIOKU_ENV": "production", "ALLOWED_HOSTS": "a.example", "TOKEN_PEPPER": strings.Repeat("a", 32), "PUBLIC_BASE_URL": "https://a.example"}
+	prod := map[string]string{"KIOKU_ENV": "production", "ALLOWED_HOSTS": "a.example", "TOKEN_PEPPER": strings.Repeat("a", 32), "SESSION_SECRET": strings.Repeat("s", 32), "PUBLIC_BASE_URL": "https://a.example"}
 	if _, err := Load(env(prod)); err == nil || !strings.Contains(err.Error(), "DATABASE_URL") {
 		t.Errorf("production without a database: %v", err)
 	}
@@ -187,5 +187,31 @@ func TestTokenSettings(t *testing.T) {
 	}
 	if _, err := Load(env(map[string]string{"KIOKU_ENV": "production", "PUBLIC_BASE_URL": "http://kioku.example"})); err == nil || !strings.Contains(err.Error(), "https") {
 		t.Errorf("plain http accepted in production: %v", err)
+	}
+}
+
+func TestSessionSecret(t *testing.T) {
+	good := strings.Repeat("s", 32)
+	for name, c := range map[string]struct {
+		vars map[string]string
+		ok   bool
+	}{
+		"unset in development": {map[string]string{}, true},
+		"good":                 {map[string]string{"SESSION_SECRET": good}, true},
+		"short":                {map[string]string{"SESSION_SECRET": good[:31]}, false},
+		"newline":              {map[string]string{"SESSION_SECRET": good + "\n"}, false},
+		"unset in production": {map[string]string{"KIOKU_ENV": "production", "ALLOWED_HOSTS": "a.example", "TOKEN_PEPPER": good,
+			"DATABASE_URL": "postgres://h/d", "PUBLIC_BASE_URL": "https://a.example"}, false},
+	} {
+		c2, err := Load(env(c.vars))
+		if (err == nil) != c.ok {
+			t.Errorf("%s: %v", name, err)
+		}
+		if err != nil && (strings.Contains(err.Error(), good[:31]) || !strings.Contains(err.Error(), "SESSION_SECRET")) {
+			t.Errorf("%s: %v", name, err)
+		}
+		if name == "good" && c2.SessionSecret != good {
+			t.Errorf("not read: %q", c2.SessionSecret)
+		}
 	}
 }

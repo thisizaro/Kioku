@@ -1,0 +1,30 @@
+{{define "content"}}
+<h1>おかえり, {{.Name}}</h1>
+<p class="muted">{{date .Date}}</p>
+<section class="stats">
+  <div class="stat"><span class="num">{{.Streak.Current}}</span><span>Streak{{if .Streak.PracticedToday}} · practised today{{end}}</span><small>longest {{.Streak.Longest}}</small></div>
+  <div class="stat"><span class="num">{{.DueToday}}</span><span>Due today</span></div>
+  <div class="stat"><span class="num">{{.DueTomorrow}}</span><span>Due by tomorrow</span></div>
+</section>
+{{with .Course}}
+<section class="card">
+  <h2>Week {{.Week}} of {{.TotalWeeks}}: {{.Situation}}</h2>
+  <p>{{.CanDo}}</p>
+  {{if .GrammarPoints}}<p class="muted">Grammar: {{join .GrammarPoints ", "}}</p>{{end}}
+  <p class="muted">Checkpoint: {{.Checkpoint}}</p>
+  <div class="bar" role="img" aria-label="{{.WordsAdded}} of {{.WordsTarget}} words"><span class="w{{pct .WordsAdded .WordsTarget}}"></span></div>
+  <p>{{.WordsAdded}} of {{.WordsTarget}} words · {{if eq .Pace "behind"}}{{.WeeksBehind}} week(s) behind{{else if eq .Pace "ahead"}}ahead{{else}}on track{{end}}</p>
+</section>
+{{else}}
+<section class="card"><p>No course plan yet. Ask Claude to design one with you.</p></section>
+{{end}}
+{{with .Last}}
+<section class="card">
+  <h2>Last lesson, {{ago .DaysAgo}}</h2>
+  <p>{{.Summary}}</p>
+  {{if .NextPlan}}<p><strong>Next:</strong> {{.NextPlan}}</p>{{end}}
+</section>
+{{else}}
+<section class="card"><p>No lessons yet.</p></section>
+{{end}}
+{{end}}

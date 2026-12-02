@@ -1,0 +1,23 @@
+{{define "content"}}
+<h1>Words</h1>
+<form method="get" action="/app/words" class="search">
+  <input name="q" value="{{.Query}}" placeholder="kanji, kana, romaji or English" aria-label="Search words">
+  <button>Search</button>
+</form>
+<p class="filters">
+  <a href="/app/words"{{if and (eq .Filter "") (eq .Query "")}} aria-current="page"{{end}}>All</a>
+  {{$f := .Filter}}{{range .Filters}}<a href="/app/words?filter={{.}}"{{if eq . $f}} aria-current="page"{{end}}>{{if eq . "due"}}Due{{else if eq . "learning"}}Learning{{else if eq . "mature"}}Mature{{else}}Lapsed{{end}}</a>{{end}}
+</p>
+<p class="muted">{{len .Rows}} of {{.Matching}}{{if ne .Matching .Total}} ({{.Total}} words in all){{end}}</p>
+{{if .Rows}}
+<div class="table">
+<table>
+  <thead><tr><th>Word</th><th>Reading</th><th>Meaning</th><th>State</th><th>Next review</th><th>Lapses</th></tr></thead>
+  <tbody>
+  {{range .Rows}}<tr><td lang="ja">{{.Word}}</td><td lang="ja">{{.Reading}}</td><td>{{.Meaning}}</td><td>{{.State}}</td><td>{{date .NextReview}}</td><td>{{.Lapses}}</td></tr>
+  {{end}}
+  </tbody>
+</table>
+</div>
+{{else}}<p>No words here yet.</p>{{end}}
+{{end}}

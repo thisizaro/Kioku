@@ -247,6 +247,13 @@ type WordQuery struct {
 	Meaning  string   // substring of the meaning, case-insensitive
 }
 
+// WordFilter narrows the dashboard's word list. Kind is "", due, learning, mature or lapsed.
+type WordFilter struct {
+	Kind            string
+	DueBefore       time.Time // for due
+	MatureStability float64   // for mature
+}
+
 // DB opens transactions.
 type DB interface {
 	// InTx runs f in one transaction, which is rolled back if f fails or panics.
@@ -336,6 +343,13 @@ type Tx interface {
 	// PatternKeys returns up to limit pattern keys: open ones first, then fixed ones (so a
 	// relapse reuses the key), each most recently seen first.
 	PatternKeys(ctx context.Context, userID uuid.UUID, limit int) ([]string, error)
+
+	// ListWords returns up to limit of the user's words matching f, and how many match: due
+	// words by due time, the others newest first.
+	ListWords(ctx context.Context, userID uuid.UUID, f WordFilter, limit int) ([]WordCard, int, error)
+	// ListMistakes returns up to limit patterns: active, improving, then fixed, each most
+	// recently seen first.
+	ListMistakes(ctx context.Context, userID uuid.UUID, limit int) ([]MistakePattern, error)
 
 	// ActivePlan returns the user's active plan and its units, by week.
 	ActivePlan(ctx context.Context, userID uuid.UUID) (Plan, []Unit, error)

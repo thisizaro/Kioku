@@ -1,0 +1,27 @@
+{{define "layout"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kioku</title>
+<link rel="stylesheet" href="/app/static/style.css">
+</head>
+<body>
+{{if and (ne .Page "login") (ne .Page "problem")}}
+<header>
+  <a class="brand" href="/app">記憶 Kioku</a>
+  <nav>
+    <a href="/app"{{if eq .Page "today"}} aria-current="page"{{end}}>Today</a>
+    <a href="/app/words"{{if eq .Page "words"}} aria-current="page"{{end}}>Words</a>
+    <a href="/app/mistakes"{{if eq .Page "mistakes"}} aria-current="page"{{end}}>Mistakes</a>
+    <a href="/app/plan"{{if eq .Page "plan"}} aria-current="page"{{end}}>Plan</a>
+    <a href="/app/sessions"{{if eq .Page "sessions"}} aria-current="page"{{end}}>Lessons</a>
+  </nav>
+  <form method="post" action="/app/logout"><button class="link">Log out</button></form>
+</header>
+{{end}}
+<main>
+{{template "content" .Data}}
+</main>
+</body>
+</html>{{end}}

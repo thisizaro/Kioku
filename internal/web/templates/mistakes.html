@@ -1,0 +1,13 @@
+{{define "content"}}
+<h1>Mistakes</h1>
+{{if .}}
+{{range .}}
+<section class="card mistake {{.Status}}">
+  <h2>{{.Key}} <span class="tag">{{.Status}}</span></h2>
+  <p>{{.Description}}</p>
+  {{if .ExampleWrong}}<p lang="ja"><span class="wrong">{{.ExampleWrong}}</span>{{if .ExampleRight}} → <span class="right">{{.ExampleRight}}</span>{{end}}</p>{{end}}
+  <p class="muted">{{.Category}} · {{.Errors}} error(s)</p>
+</section>
+{{end}}
+{{else}}<p>No recurring mistakes logged yet.</p>{{end}}
+{{end}}

@@ -174,13 +174,7 @@ func (w *Words) Search(ctx context.Context, userID uuid.UUID, query string, limi
 	if limit == 0 {
 		limit = defaultSearchLimit
 	}
-	var q store.WordQuery
-	if isLatin(query) {
-		// Also the written form itself: some words are written in Latin letters, such as OK.
-		q = store.WordQuery{Surface: japanese.NormalizeSurface(query), Meaning: query, Readings: japanese.RomajiReadings(query)}
-	} else {
-		q = store.WordQuery{Surface: japanese.NormalizeSurface(query), Readings: []string{japanese.NormalizeReading(query)}}
-	}
+	q := wordQuery(query)
 	var out SearchResult
 	err := w.DB.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
 		user, err := tx.LockUser(ctx, userID)

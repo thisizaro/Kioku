@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -67,6 +68,7 @@ func Run(t *testing.T, open func(t *testing.T) store.DB) {
 		"profile and user updates":          profileUpdates,
 		"plans":                             plans,
 		"progress tallies":                  tallies,
+		"dashboard lists":                   dashboardLists,
 		"cancelled context":                 cancelledContext,
 	} {
 		t.Run(name, func(t *testing.T) { f(t, open(t)) })
@@ -1289,6 +1291,88 @@ func tallies(t *testing.T, db store.DB) {
 		open, fixed, err := tx.MistakeTally(ctx, u.ID, at)
 		if err != nil || open != 1 || fixed != 1 {
 			t.Errorf("mistakes %d %d %v", open, fixed, err)
+		}
+		return nil
+	})
+}
+
+func dashboardLists(t *testing.T, db store.DB) {
+	u, other := withUser(t, db), withUser(t, db)
+	ses := withSession(t, db, u, at)
+	// state, stability, lapses, due offset in hours, created offset in hours
+	specs := []struct {
+		key                   string
+		state                 int8
+		stability             float64
+		lapses                uint64
+		dueHours, createdHour int
+	}{
+		{"一", 2, 30, 0, 48, 0}, {"二", 1, 1, 1, -2, 1}, {"三", 3, 2, 2, -1, 2}, {"四", 2, 5, 0, 1, 3},
+	}
+	for _, sp := range specs {
+		w := NewWord(u.ID, sp.key, sp.key, ses.ID)
+		w.CreatedAt = at.Add(time.Duration(sp.createdHour) * time.Hour)
+		got, _ := upsert(t, db, w, at)
+		inTx(t, db, func(ctx context.Context, tx store.Tx) error {
+			return tx.CreateCard(ctx, store.Card{ID: uuid.New(), UserID: u.ID, WordID: got.ID, Due: at.Add(time.Duration(sp.dueHours) * time.Hour),
+				State: sp.state, Stability: sp.stability, Lapses: sp.lapses})
+		})
+	}
+	otherSes := withSession(t, db, other, at)
+	upsert(t, db, NewWord(other.ID, "五", "five", otherSes.ID), at)
+	keys := func(wcs []store.WordCard) string {
+		var out []string
+		for _, wc := range wcs {
+			out = append(out, wc.Word.SurfaceNorm)
+		}
+		return strings.Join(out, "")
+	}
+	inTx(t, db, func(ctx context.Context, tx store.Tx) error {
+		for _, c := range []struct {
+			f     store.WordFilter
+			limit int
+			want  string
+			n     int
+		}{
+			{store.WordFilter{}, 10, "四三二一", 4},
+			{store.WordFilter{}, 2, "四三", 4},
+			{store.WordFilter{Kind: "due", DueBefore: at}, 10, "二三", 2},
+			{store.WordFilter{Kind: "learning"}, 10, "三二", 2},
+			{store.WordFilter{Kind: "mature", MatureStability: 21}, 10, "一", 1},
+			{store.WordFilter{Kind: "lapsed"}, 10, "三二", 2},
+		} {
+			got, n, err := tx.ListWords(ctx, u.ID, c.f, c.limit)
+			if err != nil || keys(got) != c.want || n != c.n {
+				t.Errorf("%+v: got %q %d %v, want %q %d", c.f, keys(got), n, err, c.want, c.n)
+			}
+		}
+		return nil
+	})
+	mk := func(key, status string, seen int) store.MistakePattern {
+		return store.MistakePattern{ID: uuid.New(), UserID: u.ID, Key: key, Category: "other", Description: "d", Status: status,
+			FirstSeenAt: at, LastSeenAt: at.Add(time.Duration(seen) * time.Hour)}
+	}
+	inTx(t, db, func(ctx context.Context, tx store.Tx) error {
+		for _, m := range []store.MistakePattern{mk("fixed-new", "fixed", 9), mk("improving", "improving", 5), mk("active-old", "active", 1), mk("active-new", "active", 3)} {
+			if err := tx.SaveMistakePattern(ctx, m); err != nil {
+				return err
+			}
+		}
+		om := mk("theirs", "active", 1)
+		om.ID, om.UserID = uuid.New(), other.ID
+		return tx.SaveMistakePattern(ctx, om)
+	})
+	inTx(t, db, func(ctx context.Context, tx store.Tx) error {
+		got, err := tx.ListMistakes(ctx, u.ID, 10)
+		var ks []string
+		for _, m := range got {
+			ks = append(ks, m.Key)
+		}
+		if want := []string{"active-new", "active-old", "improving", "fixed-new"}; err != nil || !slices.Equal(ks, want) {
+			t.Errorf("mistakes %v %v, want %v", ks, err, want)
+		}
+		if two, _ := tx.ListMistakes(ctx, u.ID, 2); len(two) != 2 {
+			t.Errorf("limit %v", two)
 		}
 		return nil
 	})

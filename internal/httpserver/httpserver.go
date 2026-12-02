@@ -31,6 +31,8 @@ const (
 	routeReady   = "GET /readyz"
 	routeMCP     = "/mcp/u/{token}"
 	routeBearer  = "/mcp"
+	routeApp     = "/app"
+	routeAppTree = "/app/"
 )
 
 // Options are the dependencies of the HTTP handler.
@@ -48,6 +50,8 @@ type Options struct {
 	// Ready checks what the server depends on; nil means it is not ready.
 	Ready        func(context.Context) error
 	ReadyTimeout time.Duration // default 2s
+	// Dashboard serves /app and everything under it; nil leaves those paths unrouted.
+	Dashboard http.Handler
 }
 
 // New returns the complete handler.
@@ -122,6 +126,10 @@ func New(o Options) http.Handler {
 		}
 		serveMCP(w, r, token)
 	})
+	if o.Dashboard != nil {
+		mux.Handle(routeApp, o.Dashboard)
+		mux.Handle(routeAppTree, o.Dashboard)
+	}
 	return logRequests(o.Logger, o.Clock, checkHost(o.AllowedHosts, o.Logger, mux))
 }
 
@@ -294,6 +302,8 @@ func routeLabel(pattern string) string {
 		return "readyz"
 	case routeMCP, routeBearer:
 		return "mcp"
+	case routeApp, routeAppTree:
+		return "dashboard"
 	}
 	return "unmatched"
 }

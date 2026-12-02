@@ -875,3 +875,47 @@ func (t tx) MistakeTally(ctx context.Context, userID uuid.UUID, since time.Time)
 		FROM mistake_patterns WHERE user_id = $1`, userID, since).Scan(&open, &fixed)
 	return open, fixed, wrap("mistake tally", err)
 }
+
+func (t tx) ListWords(ctx context.Context, userID uuid.UUID, f store.WordFilter, limit int) ([]store.WordCard, int, error) {
+	where, order := "TRUE", "w.created_at DESC, w.id"
+	switch f.Kind {
+	case "due":
+		where, order = "c.due < $2", "c.due, c.id"
+	case "learning":
+		where = "c.state IN (1, 3)"
+	case "mature":
+		where = "c.state = 2 AND c.stability >= $3"
+	case "lapsed":
+		where = "c.lapses > 0"
+	}
+	// where and order are chosen from the constants above, never from input.
+	from := ` FROM words w JOIN cards c ON c.word_id = w.id WHERE w.user_id = $1 AND ($2::timestamptz IS NOT NULL) AND ($3::float8 IS NOT NULL) AND ` + where
+	var n int
+	if err := t.QueryRow(ctx, `SELECT count(*)`+from, userID, f.DueBefore, f.MatureStability).Scan(&n); err != nil {
+		return nil, 0, wrap("count words", err)
+	}
+	rows, err := t.Query(ctx, `SELECT `+wordColumns+`, `+cardColumns+from+` ORDER BY `+order+` LIMIT $4`,
+		userID, f.DueBefore, f.MatureStability, max(limit, 0))
+	if err != nil {
+		return nil, 0, wrap("list words", err)
+	}
+	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (store.WordCard, error) {
+		var wc store.WordCard
+		var last *time.Time
+		w, err := scanWord(r, cardDest(&wc.Card, &last)...)
+		wc.Word, wc.Card.Due, wc.Card.LastReview = w, wc.Card.Due.UTC(), fromNull(last)
+		return wc, err
+	})
+	return out, n, wrap("list words", err)
+}
+
+func (t tx) ListMistakes(ctx context.Context, userID uuid.UUID, limit int) ([]store.MistakePattern, error) {
+	rows, err := t.Query(ctx, `SELECT `+mistakeColumns+` FROM mistake_patterns WHERE user_id = $1
+		ORDER BY CASE status WHEN 'active' THEN 0 WHEN 'improving' THEN 1 ELSE 2 END, last_seen_at DESC, pattern_key COLLATE "C"
+		LIMIT $2`, userID, max(limit, 0))
+	if err != nil {
+		return nil, wrap("list mistakes", err)
+	}
+	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (store.MistakePattern, error) { return scanMistake(r) })
+	return out, wrap("list mistakes", err)
+}
