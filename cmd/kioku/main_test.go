@@ -27,14 +27,14 @@ func TestMain(m *testing.M) {
 
 func TestRunRejectsUnknownCommand(t *testing.T) {
 	for _, args := range [][]string{nil, {"dance"}, {"serve", "extra"}} {
-		if err := run(context.Background(), args, func(string) string { return "" }, io.Discard); err == nil {
+		if err := run(context.Background(), args, func(string) string { return "" }, io.Discard, io.Discard); err == nil {
 			t.Errorf("args %v accepted", args)
 		}
 	}
 }
 
 func TestRunReportsBadConfig(t *testing.T) {
-	err := run(context.Background(), []string{"serve"}, func(string) string { return "bad" }, io.Discard)
+	err := run(context.Background(), []string{"serve"}, func(string) string { return "bad" }, io.Discard, io.Discard)
 	if err == nil || !strings.Contains(err.Error(), "PORT") {
 		t.Fatalf("err = %v", err)
 	}
@@ -74,7 +74,7 @@ func TestSIGTERMStopsCleanly(t *testing.T) {
 
 func TestFatalConfigErrorIsOneJSONErrorLine(t *testing.T) {
 	var logs bytes.Buffer
-	err := run(context.Background(), []string{"serve"}, func(string) string { return "bad" }, &logs)
+	err := run(context.Background(), []string{"serve"}, func(string) string { return "bad" }, io.Discard, &logs)
 	if err == nil || strings.Count(logs.String(), "\n") != 1 || !strings.Contains(logs.String(), `"severity":"ERROR"`) {
 		t.Errorf("err %v logs %q", err, logs.String())
 	}
@@ -90,8 +90,8 @@ func TestUnsetTokenIsAnnounced(t *testing.T) {
 		}
 		return n, err
 	})
-	err := run(ctx, []string{"serve"}, func(k string) string { return map[string]string{"PORT": freePort(t)}[k] }, w)
-	if err != nil || !strings.Contains(logs.String(), "SPIKE_TOKEN is not set") {
+	err := run(ctx, []string{"serve"}, func(k string) string { return map[string]string{"PORT": freePort(t)}[k] }, io.Discard, w)
+	if err != nil || !strings.Contains(logs.String(), "the MCP endpoint rejects every request") {
 		t.Errorf("err %v logs %q", err, logs.String())
 	}
 }

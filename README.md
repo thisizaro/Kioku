@@ -30,17 +30,25 @@ make run                # server on :8080
 
 Outside the dev container, start Postgres with `docker compose -f compose.local.yaml up -d --wait` and set `DATABASE_URL=postgres://kioku:kioku@127.0.0.1:55432/kioku?sslmode=disable`.
 
+## Run it locally
+
+```sh
+docker compose -f compose.local.yaml up -d --wait
+export DATABASE_URL='postgres://kioku:kioku@127.0.0.1:55432/kioku?sslmode=disable'
+export TOKEN_PEPPER="$(openssl rand -hex 32)"      # keep it: tokens stop working if it changes
+go run ./cmd/kioku migrate up
+go run ./cmd/kioku user create --name "Your name"  # prints the connector URL once
+go run ./cmd/kioku serve                           # http://localhost:8080
+```
+
+The connector URL is `http://localhost:8080/mcp/u/<token>`. Clients that can send headers may use `http://localhost:8080/mcp` with `Authorization: Bearer <token>` instead. `kioku token rotate` and `kioku token revoke` (with `--user ID --label claude-connector|dashboard`) replace or disable a token. `curl http://localhost:8080/readyz` answers `{"ok":true}` once the database is reachable.
+
 ## Run the image
 
-The image starts in production mode and refuses to start without `ALLOWED_HOSTS` and a `SPIKE_TOKEN` of at least 32 URL-safe characters.
+The image starts in production mode. It refuses to start without `ALLOWED_HOSTS`, `DATABASE_URL` (with `sslmode=require` for a remote database), `TOKEN_PEPPER` and an https `PUBLIC_BASE_URL`. Every setting is listed in `.env.example`.
 
 ```sh
 make docker-build VERSION=local
-export SPIKE_TOKEN="$(openssl rand -hex 32)"
-docker run --rm -p 127.0.0.1:8080:8080 -e ALLOWED_HOSTS=localhost -e SPIKE_TOKEN kioku:local
-curl http://localhost:8080/healthz        # in another terminal: {"ok":true}
 ```
-
-The MCP endpoint is `http://localhost:8080/mcp/u/<SPIKE_TOKEN>`.
 
 First-time setup outside the container: `scripts/setup-repo.sh "Your Name" you@example.com` (enables git hooks and sets the commit identity).

@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/thisizaro/kioku/internal/domain"
 )
 
 const (
@@ -25,8 +27,10 @@ type Config struct {
 	LogLevel        slog.Level
 	ShutdownTimeout time.Duration
 	DatabaseURL     string // pooled connection string
-	// SpikeToken guards the M0 endpoint. Per-user tokens replace it in T1.3.
-	SpikeToken string
+	TokenPepper     string // HMAC key for stored tokens
+	PublicBaseURL   string // printed in connector URLs, without a trailing slash
+	DefaultTimezone string // for new learners
+	RateLimitPerMin int    // tool calls per learner per minute
 }
 
 // Load reads settings through getenv and reports every problem at once, so a misconfigured
@@ -36,7 +40,10 @@ func Load(getenv func(string) string) (Config, error) {
 		Env:             "development",
 		Port:            8080,
 		ShutdownTimeout: 8 * time.Second,
-		SpikeToken:      getenv("SPIKE_TOKEN"),
+		TokenPepper:     getenv("TOKEN_PEPPER"),
+		PublicBaseURL:   "http://localhost:8080",
+		DefaultTimezone: "Asia/Kolkata",
+		RateLimitPerMin: 60,
 	}
 	var errs []error
 
@@ -80,8 +87,29 @@ func Load(getenv func(string) string) (Config, error) {
 			c.AllowedHosts = append(c.AllowedHosts, h)
 		}
 	}
-	if t := c.SpikeToken; t != "" && (len(t) < minSecretLen || strings.Trim(t, tokenAlphabet) != "") {
-		errs = append(errs, fmt.Errorf("SPIKE_TOKEN needs at least %d characters from A-Z a-z 0-9 - _ (check for a trailing newline)", minSecretLen))
+	if t := c.TokenPepper; t != "" && (len(t) < minSecretLen || strings.Trim(t, tokenAlphabet) != "") {
+		errs = append(errs, fmt.Errorf("TOKEN_PEPPER needs at least %d characters from A-Z a-z 0-9 - _ (check for a trailing newline)", minSecretLen))
+	}
+	if v := getenv("RATE_LIMIT_PER_MIN"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > 10000 {
+			errs = append(errs, fmt.Errorf("RATE_LIMIT_PER_MIN must be a number from 1 to 10000, got %q", v))
+		}
+		c.RateLimitPerMin = n
+	}
+	if v := getenv("DEFAULT_TIMEZONE"); v != "" {
+		if _, err := domain.Location(v); err != nil {
+			errs = append(errs, fmt.Errorf("DEFAULT_TIMEZONE: %w", err))
+		}
+		c.DefaultTimezone = v
+	}
+	if v := getenv("PUBLIC_BASE_URL"); v != "" {
+		u, err := url.Parse(strings.TrimSuffix(v, "/"))
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.Path != "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.Contains(v, "#") {
+			errs = append(errs, fmt.Errorf("PUBLIC_BASE_URL must look like https://kioku.example.com, got %q", v))
+		} else {
+			c.PublicBaseURL = u.String()
+		}
 	}
 	c.DatabaseURL = getenv("DATABASE_URL")
 	for _, name := range []string{"DATABASE_URL", "DATABASE_URL_DIRECT"} {
@@ -98,8 +126,11 @@ func Load(getenv func(string) string) (Config, error) {
 		if c.DatabaseURL == "" {
 			errs = append(errs, errors.New("DATABASE_URL is required in production"))
 		}
-		if c.SpikeToken == "" {
-			errs = append(errs, errors.New("SPIKE_TOKEN is required in production"))
+		if c.TokenPepper == "" {
+			errs = append(errs, errors.New("TOKEN_PEPPER is required in production"))
+		}
+		if !strings.HasPrefix(c.PublicBaseURL, "https://") {
+			errs = append(errs, errors.New("PUBLIC_BASE_URL must be an https URL in production"))
 		}
 	} else if len(c.AllowedHosts) == 0 {
 		c.AllowedHosts = []string{"localhost", "127.0.0.1"}

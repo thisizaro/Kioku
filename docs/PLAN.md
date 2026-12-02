@@ -7,7 +7,7 @@ Live checklist. Agents update the Status block and tick tasks as they finish the
 | | |
 |---|---|
 | Current milestone | M1 Core memory |
-| Current task | T1.3 Tokens and users (T1.4 tests drafted in .overnight/t14) |
+| Current task | T1.6 Sessions and streaks (session storage committed with T1.3; services next) |
 | Current branch | `m1-core-memory` |
 | Last green `make check` | 2026-12-02 05:32 IST, with `make test-integration`, on the tree of the next commit |
 | Last updated | 2026-12-02 05:32 IST, T1.2 done |
@@ -107,7 +107,7 @@ Carried over from the M0 reviews:
 
 - [x] T1.1 Clock, errors, logging details: security findings fixed; QA predictions run as mutants (INC-0007)
 - [x] T1.2 Database: one contract suite for both stores; migrations locked; 26 mutants, 2 survivors fixed (DEC-0032, INC-0008)
-- [ ] T1.3 Tokens and users
+- [x] T1.3 Tokens and users: security and QA findings fixed (rate limit bypass, label binding, stdout), their tests kept; README steps run on the binary (DEC-0035). The same commit carries the T1.6 session storage
 - [x] T1.4 Time and normalisation: QA found 6 bugs, all fixed with its tests; fuzzed; 100% coverage (DEC-0033). Done before T1.3, which depends on neither
 - [x] T1.5 SRS core: interval sequence from 9.3 reproduced; same schedule in every zone; QA found 6 edge bugs, fixed with its tests (DEC-0034)
 - [ ] T1.6 Sessions and streaks

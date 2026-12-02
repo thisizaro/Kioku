@@ -13,13 +13,15 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/thisizaro/kioku/internal/domain"
 	"github.com/thisizaro/kioku/internal/store"
 )
 
 const (
-	maxConns        = 5 // Neon's free plan and Cloud Run concurrency both favour a small pool
-	uniqueViolation = "23505"
-	txFailed        = 'E' // transaction status sent by the server after a failed statement
+	maxConns            = 5 // Neon's free plan and Cloud Run concurrency both favour a small pool
+	uniqueViolation     = "23505"
+	foreignKeyViolation = "23503"
+	txFailed            = 'E' // transaction status sent by the server after a failed statement
 )
 
 var errAborted = errors.New("a statement failed inside the savepoint")
@@ -160,6 +162,152 @@ func wrap(op string, err error) error {
 		return fmt.Errorf("%s: %w", op, store.ErrNotFound)
 	case errors.As(err, &pg) && pg.Code == uniqueViolation:
 		return fmt.Errorf("%s: %w", op, store.ErrDuplicate)
+	case errors.As(err, &pg) && pg.Code == foreignKeyViolation:
+		return fmt.Errorf("%s: %w", op, store.ErrNotFound)
 	}
 	return fmt.Errorf("%s: %w", op, err)
+}
+
+func (t tx) CreateProfile(ctx context.Context, userID uuid.UUID) error {
+	_, err := t.Exec(ctx, `INSERT INTO learner_profiles (user_id) VALUES ($1)`, userID)
+	return wrap("create profile", err)
+}
+
+func (t tx) CreateToken(ctx context.Context, tok store.Token) error {
+	_, err := t.Exec(ctx, `INSERT INTO api_tokens (id, user_id, label, token_hash, created_at, last_used_at, revoked_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+		tok.ID, tok.UserID, tok.Label, tok.Hash, tok.CreatedAt, nullTime(tok.LastUsedAt), nullTime(tok.RevokedAt))
+	return wrap("create token", err)
+}
+
+func (t tx) TokenByHash(ctx context.Context, hash string) (store.Token, error) {
+	tok := store.Token{Hash: hash}
+	var used, revoked *time.Time
+	err := t.QueryRow(ctx, `SELECT id, user_id, label, created_at, last_used_at, revoked_at
+		FROM api_tokens WHERE token_hash = $1`, hash).
+		Scan(&tok.ID, &tok.UserID, &tok.Label, &tok.CreatedAt, &used, &revoked)
+	if err != nil {
+		return store.Token{}, wrap("find token", err)
+	}
+	tok.CreatedAt, tok.LastUsedAt, tok.RevokedAt = tok.CreatedAt.UTC(), fromNull(used), fromNull(revoked)
+	return tok, nil
+}
+
+func (t tx) TouchToken(ctx context.Context, id uuid.UUID, at time.Time, every time.Duration) error {
+	_, err := t.Exec(ctx, `UPDATE api_tokens SET last_used_at = $2
+		WHERE id = $1 AND (last_used_at IS NULL OR last_used_at <= $3)`, id, at, at.Add(-every))
+	return wrap("touch token", err)
+}
+
+func (t tx) RevokeTokens(ctx context.Context, userID uuid.UUID, label string, at time.Time) (int, error) {
+	tag, err := t.Exec(ctx, `UPDATE api_tokens SET revoked_at = $3
+		WHERE user_id = $1 AND label = $2 AND revoked_at IS NULL`, userID, label, at)
+	if err != nil {
+		return 0, wrap("revoke tokens", err)
+	}
+	return int(tag.RowsAffected()), nil
+}
+
+func nullTime(t time.Time) *time.Time {
+	if t.IsZero() {
+		return nil
+	}
+	return &t
+}
+
+func fromNull(t *time.Time) time.Time {
+	if t == nil {
+		return time.Time{}
+	}
+	return t.UTC()
+}
+
+const sessionColumns = `id, user_id, status, mode, started_at, last_activity_at, ended_at, local_date::text, coalesce(minutes, 0)`
+
+func scanSession(row pgx.Row) (store.Session, error) {
+	var s store.Session
+	var ended *time.Time
+	var day string
+	if err := row.Scan(&s.ID, &s.UserID, &s.Status, &s.Mode, &s.StartedAt, &s.LastActivityAt, &ended, &day, &s.Minutes); err != nil {
+		return store.Session{}, err
+	}
+	d, err := domain.ParseDate(day)
+	if err != nil {
+		return store.Session{}, fmt.Errorf("session date: %w", err)
+	}
+	s.LocalDate = d
+	s.StartedAt, s.LastActivityAt, s.EndedAt = s.StartedAt.UTC(), s.LastActivityAt.UTC(), fromNull(ended)
+	return s, nil
+}
+
+func (t tx) CreateSession(ctx context.Context, s store.Session) error {
+	// Dates go in as text: in exec mode a time.Time sent to a date column can shift by a day.
+	_, err := t.Exec(ctx, `INSERT INTO sessions (id, user_id, status, mode, started_at, last_activity_at, ended_at, local_date, minutes)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8::date, $9)`,
+		s.ID, s.UserID, s.Status, s.Mode, s.StartedAt, s.LastActivityAt, nullTime(s.EndedAt), s.LocalDate.String(), nullInt(s.Minutes))
+	return wrap("create session", err)
+}
+
+func (t tx) Session(ctx context.Context, userID, id uuid.UUID) (store.Session, error) {
+	s, err := scanSession(t.QueryRow(ctx, `SELECT `+sessionColumns+` FROM sessions WHERE id = $1 AND user_id = $2`, id, userID))
+	return s, wrap("find session", err)
+}
+
+func (t tx) LatestSession(ctx context.Context, userID uuid.UUID, status string) (store.Session, error) {
+	s, err := scanSession(t.QueryRow(ctx, `SELECT `+sessionColumns+` FROM sessions
+		WHERE user_id = $1 AND status = $2 ORDER BY last_activity_at DESC LIMIT 1`, userID, status))
+	return s, wrap("latest session", err)
+}
+
+func (t tx) TouchSession(ctx context.Context, id uuid.UUID, at time.Time) error {
+	_, err := t.Exec(ctx, `UPDATE sessions SET last_activity_at = $2 WHERE id = $1`, id, at)
+	return wrap("touch session", err)
+}
+
+func (t tx) SetSessionMode(ctx context.Context, id uuid.UUID, mode string) error {
+	_, err := t.Exec(ctx, `UPDATE sessions SET mode = $2 WHERE id = $1`, id, mode)
+	return wrap("set session mode", err)
+}
+
+func (t tx) EndSession(ctx context.Context, id uuid.UUID, status string, endedAt time.Time, minutes int) error {
+	_, err := t.Exec(ctx, `UPDATE sessions SET status = $2, ended_at = $3, minutes = $4 WHERE id = $1`, id, status, endedAt, minutes)
+	return wrap("end session", err)
+}
+
+func (t tx) OpenSessionsIdleSince(ctx context.Context, userID uuid.UUID, before time.Time) ([]store.Session, error) {
+	rows, err := t.Query(ctx, `SELECT `+sessionColumns+` FROM sessions
+		WHERE user_id = $1 AND status = 'open' AND last_activity_at < $2`, userID, before)
+	if err != nil {
+		return nil, wrap("idle sessions", err)
+	}
+	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (store.Session, error) { return scanSession(r) })
+	return out, wrap("idle sessions", err)
+}
+
+func (t tx) PracticeDays(ctx context.Context, userID uuid.UUID) ([]domain.Date, error) {
+	rows, err := t.Query(ctx, `SELECT DISTINCT s.local_date::text FROM sessions s
+		WHERE s.user_id = $1 AND (
+			CASE WHEN s.status = 'open' THEN floor(extract(epoch FROM s.last_activity_at - s.started_at) / 60)
+			     ELSE coalesce(s.minutes, 0) END >= $2
+			OR (SELECT count(*) FROM review_logs r WHERE r.user_id = $1 AND r.session_id = s.id) >= $3
+			OR (SELECT count(*) FROM words w WHERE w.user_id = $1 AND w.first_session_id = s.id) >= $4)
+		ORDER BY 1`, userID, store.PracticeMinutes, store.PracticeReviews, store.PracticeWords)
+	if err != nil {
+		return nil, wrap("practice days", err)
+	}
+	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (domain.Date, error) {
+		var s string
+		if err := r.Scan(&s); err != nil {
+			return domain.Date{}, err
+		}
+		return domain.ParseDate(s)
+	})
+	return out, wrap("practice days", err)
+}
+
+func nullInt(n int) *int {
+	if n == 0 {
+		return nil
+	}
+	return &n
 }

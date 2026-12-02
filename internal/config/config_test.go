@@ -37,8 +37,8 @@ func TestReportsEveryProblemAtOnce(t *testing.T) {
 }
 
 func TestProductionRequirements(t *testing.T) {
-	_, err := Load(env(map[string]string{"KIOKU_ENV": "production", "SPIKE_TOKEN": "hunter2"}))
-	if err == nil || !strings.Contains(err.Error(), "ALLOWED_HOSTS") || !strings.Contains(err.Error(), "SPIKE_TOKEN") {
+	_, err := Load(env(map[string]string{"KIOKU_ENV": "production", "TOKEN_PEPPER": "hunter2"}))
+	if err == nil || !strings.Contains(err.Error(), "ALLOWED_HOSTS") || !strings.Contains(err.Error(), "TOKEN_PEPPER") || !strings.Contains(err.Error(), "DATABASE_URL") {
 		t.Fatalf("err = %v", err)
 	}
 	if strings.Contains(err.Error(), "hunter2") {
@@ -56,9 +56,9 @@ func TestAllowedHostsAreTrimmed(t *testing.T) {
 func TestRejectsUnusableValues(t *testing.T) {
 	good := strings.Repeat("a", 32)
 	cases := map[string]map[string]string{
-		"SPIKE_TOKEN newline":     {"SPIKE_TOKEN": good + "\n"},
-		"SPIKE_TOKEN slash":       {"SPIKE_TOKEN": good + "/x"},
-		"SPIKE_TOKEN short":       {"SPIKE_TOKEN": "abc"},
+		"TOKEN_PEPPER newline":    {"TOKEN_PEPPER": good + "\n"},
+		"TOKEN_PEPPER slash":      {"TOKEN_PEPPER": good + "/x"},
+		"TOKEN_PEPPER short":      {"TOKEN_PEPPER": "abc"},
 		"ALLOWED_HOSTS scheme":    {"ALLOWED_HOSTS": "https://localhost"},
 		"ALLOWED_HOSTS path":      {"ALLOWED_HOSTS": "localhost/x"},
 		"ALLOWED_HOSTS with port": {"ALLOWED_HOSTS": "localhost:8080"},
@@ -72,14 +72,14 @@ func TestRejectsUnusableValues(t *testing.T) {
 			t.Errorf("%s: error leaks the token", name)
 		}
 	}
-	if _, err := Load(env(map[string]string{"SPIKE_TOKEN": good})); err != nil {
+	if _, err := Load(env(map[string]string{"TOKEN_PEPPER": good})); err != nil {
 		t.Errorf("valid token refused: %v", err)
 	}
 }
 
 func TestBoundaries(t *testing.T) {
 	prod := func(n int) map[string]string {
-		return map[string]string{"KIOKU_ENV": "production", "ALLOWED_HOSTS": "a.example", "SPIKE_TOKEN": strings.Repeat("a", n), "DATABASE_URL": "postgres://h/d"}
+		return map[string]string{"KIOKU_ENV": "production", "ALLOWED_HOSTS": "a.example", "TOKEN_PEPPER": strings.Repeat("a", n), "DATABASE_URL": "postgres://h/d", "PUBLIC_BASE_URL": "https://a.example"}
 	}
 	for _, c := range []struct {
 		vars map[string]string
@@ -119,7 +119,7 @@ func TestDatabaseURLs(t *testing.T) {
 			t.Errorf("err = %v", err)
 		}
 	}
-	prod := map[string]string{"KIOKU_ENV": "production", "ALLOWED_HOSTS": "a.example", "SPIKE_TOKEN": strings.Repeat("a", 32)}
+	prod := map[string]string{"KIOKU_ENV": "production", "ALLOWED_HOSTS": "a.example", "TOKEN_PEPPER": strings.Repeat("a", 32), "PUBLIC_BASE_URL": "https://a.example"}
 	if _, err := Load(env(prod)); err == nil || !strings.Contains(err.Error(), "DATABASE_URL") {
 		t.Errorf("production without a database: %v", err)
 	}
@@ -164,5 +164,28 @@ func TestDatabaseURLRules(t *testing.T) {
 	}
 	if !IsLocal("postgres://u:p@db/db") || IsLocal("postgres://u:p@h.neon.tech/db?sslmode=require") {
 		t.Error("IsLocal is wrong")
+	}
+}
+
+func TestTokenSettings(t *testing.T) {
+	c, err := Load(env(nil))
+	if err != nil || c.DefaultTimezone != "Asia/Kolkata" || c.RateLimitPerMin != 60 || c.PublicBaseURL != "http://localhost:8080" {
+		t.Errorf("%+v %v", c, err)
+	}
+	for vars, ok := range map[[2]string]bool{
+		{"RATE_LIMIT_PER_MIN", "0"}: false, {"RATE_LIMIT_PER_MIN", "x"}: false, {"RATE_LIMIT_PER_MIN", "120"}: true,
+		{"DEFAULT_TIMEZONE", "Mars/Olympus"}: false, {"DEFAULT_TIMEZONE", "Local"}: false, {"DEFAULT_TIMEZONE", "Europe/Berlin"}: true,
+		{"PUBLIC_BASE_URL", "kioku.example"}: false, {"PUBLIC_BASE_URL", "https://kioku.example/"}: true,
+		{"PUBLIC_BASE_URL", "https://kioku.example/x"}: false, {"PUBLIC_BASE_URL", "https://u:p@kioku.example"}: false,
+	} {
+		if _, err := Load(env(map[string]string{vars[0]: vars[1]})); (err == nil) != ok {
+			t.Errorf("%s=%s: %v", vars[0], vars[1], err)
+		}
+	}
+	if c, _ := Load(env(map[string]string{"PUBLIC_BASE_URL": "https://kioku.example/"})); c.PublicBaseURL != "https://kioku.example" {
+		t.Errorf("trailing slash kept: %q", c.PublicBaseURL)
+	}
+	if _, err := Load(env(map[string]string{"KIOKU_ENV": "production", "PUBLIC_BASE_URL": "http://kioku.example"})); err == nil || !strings.Contains(err.Error(), "https") {
+		t.Errorf("plain http accepted in production: %v", err)
 	}
 }

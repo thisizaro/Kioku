@@ -1421,7 +1421,7 @@ type Config struct {
 	LogLevel         slog.Level    // LOG_LEVEL: debug | info | warn | error
 	RateLimitPerMin  int           // RATE_LIMIT_PER_MIN, default 60
 	ShutdownTimeout  time.Duration // SHUTDOWN_TIMEOUT, default 8s (proposed change: DEC-0024)
-	SpikeToken       string        // SPIKE_TOKEN, M0 only; T1.3 removes it
+	// SPIKE_TOKEN existed in M0 only; T1.3 removed it.
 	// M4
 	GoogleClientID, GoogleClientSecret string
 	AllowedEmails                      []string

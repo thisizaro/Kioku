@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"time"
 
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/google/uuid"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/thisizaro/kioku/internal/auth"
 	"github.com/thisizaro/kioku/internal/clock"
 	"github.com/thisizaro/kioku/internal/domain"
 	"github.com/thisizaro/kioku/internal/logging"
@@ -19,8 +21,9 @@ import (
 
 // registry is the server plus the tool names it knows, the only names that may be logged.
 type registry struct {
-	server *mcp.Server
-	names  map[string]bool
+	server   *mcp.Server
+	names    map[string]bool
+	deadline time.Duration
 }
 
 // callRecord collects what the tool_call log line needs. Handlers fill it through the context.
@@ -177,11 +180,21 @@ func logCalls(r *registry, c clock.Clock, l *slog.Logger) mcp.Middleware {
 					level = slog.LevelError
 					attrs = append(attrs, "err", rec.failure)
 				}
-				attrs = append(attrs, "tool", name, "session_id", rec.sessionID, "ok", ok,
+				user := ""
+				if id, ok := auth.UserID(ctx); ok {
+					user = id.String()
+				}
+				attrs = append(attrs, "tool", name, "user_id", user, "session_id", rec.sessionID, "ok", ok,
 					"duration_ms", clock.Millis(c, start))
 				l.Log(ctx, level, "tool_call", attrs...)
 			}()
-			return next(context.WithValue(ctx, recordKey{}, rec), method, req)
+			ctx = context.WithValue(ctx, recordKey{}, rec)
+			if _, isCall := req.(*mcp.CallToolRequest); isCall {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, r.deadline)
+				defer cancel()
+			}
+			return next(ctx, method, req)
 		}
 	}
 }

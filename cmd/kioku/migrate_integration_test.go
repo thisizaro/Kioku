@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"strings"
@@ -24,7 +25,7 @@ func TestMigrateCommands(t *testing.T) {
 		version int
 	}{{"status", 0}, {"up", 1}, {"status", 1}, {"up", 1}, {"down", 0}, {"status", 0}, {"up", 1}} {
 		var out bytes.Buffer
-		if err := run(context.Background(), []string{"migrate", s.cmd}, e, &out); err != nil {
+		if err := run(context.Background(), []string{"migrate", s.cmd}, e, io.Discard, &out); err != nil {
 			t.Fatalf("%s: %v", s.cmd, err)
 		}
 		if want := fmt.Sprintf(`"version":%d,"target":1`, s.version); !strings.Contains(out.String(), want) {
@@ -48,7 +49,7 @@ func TestServeReadyz(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			done := make(chan error, 1)
 			go func() {
-				done <- run(ctx, []string{"serve"}, env(map[string]string{"DATABASE_URL": c.url, "PORT": port}), &bytes.Buffer{})
+				done <- run(ctx, []string{"serve"}, env(map[string]string{"DATABASE_URL": c.url, "PORT": port}), io.Discard, &bytes.Buffer{})
 			}()
 			deadline := time.Now().Add(5 * time.Second)
 			for {

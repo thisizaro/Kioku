@@ -27,8 +27,8 @@ type pingOut struct {
 }
 
 // New returns the MCP server with every tool.
-func New(version string, c clock.Clock, l *slog.Logger) *mcp.Server {
-	s, reg := newServer(version, c, l)
+func New(version string, c clock.Clock, l *slog.Logger, opts ...Option) *mcp.Server {
+	s, reg := newServer(version, c, l, opts...)
 	addTool(reg, &mcp.Tool{
 		Name:        "ping",
 		Title:       "Check the connection",
@@ -42,10 +42,20 @@ func New(version string, c clock.Clock, l *slog.Logger) *mcp.Server {
 	return s
 }
 
-func newServer(version string, c clock.Clock, l *slog.Logger) (*mcp.Server, *registry) {
+// Option adjusts the server.
+type Option func(*registry)
+
+// WithDeadline limits how long one tool call may run. The SDK does not pass on the HTTP
+// request's deadline, so it is set here.
+func WithDeadline(d time.Duration) Option { return func(r *registry) { r.deadline = d } }
+
+func newServer(version string, c clock.Clock, l *slog.Logger, opts ...Option) (*mcp.Server, *registry) {
 	s := mcp.NewServer(&mcp.Implementation{Name: "kioku", Version: version},
 		&mcp.ServerOptions{Instructions: instructions})
-	reg := &registry{server: s, names: map[string]bool{}}
+	reg := &registry{server: s, names: map[string]bool{}, deadline: 25 * time.Second}
+	for _, o := range opts {
+		o(reg)
+	}
 	s.AddReceivingMiddleware(logCalls(reg, c, l))
 	return s, reg
 }

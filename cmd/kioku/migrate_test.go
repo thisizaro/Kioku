@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"strings"
 	"testing"
@@ -15,7 +16,7 @@ import (
 func TestMigrateNeedsOnlyADatabaseURL(t *testing.T) {
 	var out bytes.Buffer
 	none := func(string) string { return "" }
-	err := run(context.Background(), []string{"migrate", "up"}, none, &out)
+	err := run(context.Background(), []string{"migrate", "up"}, none, io.Discard, &out)
 	if err == nil || !strings.Contains(out.String(), "DATABASE_URL is not set") || strings.Contains(out.String(), "TOKEN") {
 		t.Errorf("err %v out %q", err, out.String())
 	}
@@ -23,7 +24,7 @@ func TestMigrateNeedsOnlyADatabaseURL(t *testing.T) {
 
 func TestMigrateUsage(t *testing.T) {
 	for _, args := range [][]string{{"migrate"}, {"migrate", "sideways"}, {"migrate", "up", "x"}} {
-		if err := run(context.Background(), args, func(string) string { return "" }, &bytes.Buffer{}); !errors.Is(err, errUsage) {
+		if err := run(context.Background(), args, func(string) string { return "" }, io.Discard, &bytes.Buffer{}); !errors.Is(err, errUsage) {
 			t.Errorf("%v: %v", args, err)
 		}
 	}
@@ -34,7 +35,7 @@ func TestMigrateDownRefusesARemoteDatabase(t *testing.T) {
 	url := func(k string) string {
 		return map[string]string{"DATABASE_URL": "postgres://u:p@h.invalid/db?sslmode=require"}[k]
 	}
-	err := run(context.Background(), []string{"migrate", "down"}, url, &out)
+	err := run(context.Background(), []string{"migrate", "down"}, url, io.Discard, &out)
 	if err == nil || !strings.Contains(out.String(), "only on a local database") {
 		t.Errorf("err %v out %s", err, out.String())
 	}

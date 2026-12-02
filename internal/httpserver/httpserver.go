@@ -2,10 +2,9 @@
 package httpserver
 
 import (
+	"bytes"
 	"cmp"
 	"context"
-	"crypto/sha256"
-	"crypto/subtle"
 	"errors"
 	"fmt"
 	"io"
@@ -13,10 +12,15 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"golang.org/x/time/rate"
 
+	"github.com/thisizaro/kioku/internal/auth"
 	"github.com/thisizaro/kioku/internal/clock"
 	"github.com/thisizaro/kioku/internal/logging"
 )
@@ -26,15 +30,18 @@ const (
 	routeHealth  = "GET /healthz"
 	routeReady   = "GET /readyz"
 	routeMCP     = "/mcp/u/{token}"
+	routeBearer  = "/mcp"
 )
 
 // Options are the dependencies of the HTTP handler.
 type Options struct {
 	AllowedHosts []string
-	SpikeToken   string
-	MCP          *mcp.Server
-	Logger       *slog.Logger
-	Clock        clock.Clock
+	// Tokens resolves access tokens; nil refuses every MCP request.
+	Tokens          Resolver
+	RateLimitPerMin int // tool calls per learner per minute, default 60
+	MCP             *mcp.Server
+	Logger          *slog.Logger
+	Clock           clock.Clock
 	// Ready checks what the server depends on; nil means it is not ready.
 	Ready        func(context.Context) error
 	ReadyTimeout time.Duration // default 2s
@@ -50,31 +57,155 @@ func New(o Options) http.Handler {
 	mux.HandleFunc(routeHealth, func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, `{"ok":true}`)
 	})
+	ready := &readiness{check: o.Ready, timeout: cmp.Or(o.ReadyTimeout, 2*time.Second), clock: o.Clock}
 	mux.HandleFunc(routeReady, func(w http.ResponseWriter, r *http.Request) {
-		ctx, cancel := context.WithTimeout(r.Context(), cmp.Or(o.ReadyTimeout, 2*time.Second))
-		defer cancel()
-		if o.Ready == nil || o.Ready(ctx) != nil { // the error can name hosts and users: not logged
+		if !ready.ok(r.Context()) {
 			writeJSON(w, http.StatusServiceUnavailable, `{"ok":false}`)
 			return
 		}
 		writeJSON(w, http.StatusOK, `{"ok":true}`)
 	})
-	mux.HandleFunc(routeMCP, func(w http.ResponseWriter, r *http.Request) {
-		if !tokenMatches(o.SpikeToken, r.PathValue("token")) {
+	limits := newLimits(cmp.Or(o.RateLimitPerMin, 60), o.Clock)
+	serveMCP := func(w http.ResponseWriter, r *http.Request, token string) {
+		if o.Tokens == nil {
 			writeJSON(w, http.StatusUnauthorized, `{"error":"unauthorized"}`)
 			return
 		}
-		r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
-		mcpHandler.ServeHTTP(w, r)
+		user, err := o.Tokens.Resolve(r.Context(), token)
+		if errors.Is(err, auth.ErrUnauthorized) {
+			writeJSON(w, http.StatusUnauthorized, `{"error":"unauthorized"}`)
+			return
+		}
+		if err != nil {
+			o.Logger.ErrorContext(r.Context(), "token lookup failed", "err", describe(err))
+			writeJSON(w, http.StatusServiceUnavailable, `{"error":"try again"}`)
+			return
+		}
+		body, status := readBody(w, r)
+		if status != 0 {
+			writeJSON(w, status, fmt.Sprintf(`{"error":%q}`, http.StatusText(status)))
+			return
+		}
+		m, ok := method(body)
+		if !ok {
+			writeJSON(w, http.StatusBadRequest, `{"error":"not a JSON-RPC message"}`)
+			return
+		}
+		if m == "tools/call" && !limits.allow(user) {
+			w.Header().Set("Retry-After", "10")
+			writeJSON(w, http.StatusTooManyRequests, `{"error":"too many tool calls, wait a few seconds"}`)
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		mcpHandler.ServeHTTP(w, r.WithContext(auth.WithUser(r.Context(), user)))
+	}
+	mux.HandleFunc(routeMCP, func(w http.ResponseWriter, r *http.Request) {
+		serveMCP(w, r, r.PathValue("token"))
+	})
+	mux.HandleFunc(routeBearer, func(w http.ResponseWriter, r *http.Request) {
+		scheme, token, _ := strings.Cut(r.Header.Get("Authorization"), " ")
+		if !strings.EqualFold(scheme, "Bearer") {
+			token = ""
+		}
+		serveMCP(w, r, token)
 	})
 	return logRequests(o.Logger, o.Clock, checkHost(o.AllowedHosts, o.Logger, mux))
 }
 
-// tokenMatches compares digests so neither the content nor the length leaks through timing.
-// An unset token matches nothing.
-func tokenMatches(want, got string) bool {
-	a, b := sha256.Sum256([]byte(want)), sha256.Sum256([]byte(got))
-	return want != "" && subtle.ConstantTimeCompare(a[:], b[:]) == 1
+// readiness runs at most one check at a time and reuses a result for a few seconds, so an
+// unauthenticated endpoint cannot take the database connections the tools need.
+type readiness struct {
+	check   func(context.Context) error
+	timeout time.Duration
+	clock   clock.Clock
+
+	mu      sync.Mutex
+	at      time.Time
+	healthy bool
+}
+
+const readyFor = 5 * time.Second
+
+func (rd *readiness) ok(ctx context.Context) bool {
+	if rd.check == nil {
+		return false
+	}
+	rd.mu.Lock() // the next caller waits for this check instead of starting another
+	defer rd.mu.Unlock()
+	if !rd.at.IsZero() && rd.clock.Now().Sub(rd.at) < readyFor {
+		return rd.healthy
+	}
+	ctx, cancel := context.WithTimeout(ctx, rd.timeout)
+	defer cancel()
+	rd.healthy = rd.check(ctx) == nil // the error can name hosts and users: not logged
+	rd.at = rd.clock.Now()
+	return rd.healthy
+}
+
+// Resolver finds the learner an access token belongs to.
+type Resolver interface {
+	Resolve(ctx context.Context, token string) (uuid.UUID, error)
+}
+
+// readBody reads the request body up to the limit. A JSON-RPC batch is refused: one request
+// could otherwise start thousands of tool calls at once.
+func readBody(w http.ResponseWriter, r *http.Request) ([]byte, int) {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodyBytes))
+	var tooBig *http.MaxBytesError
+	switch {
+	case errors.As(err, &tooBig):
+		return nil, http.StatusRequestEntityTooLarge
+	case err != nil:
+		return nil, http.StatusBadRequest
+	case bytes.HasPrefix(bytes.TrimSpace(body), []byte("[")):
+		return nil, http.StatusBadRequest
+	}
+	return body, 0
+}
+
+// method reads the JSON-RPC method with the SDK's own decoder. A second decoder could read a
+// differently cased key, letting a client pass a tool call off as something else.
+func method(body []byte) (string, bool) {
+	msg, err := jsonrpc.DecodeMessage(body)
+	if err != nil {
+		return "", false
+	}
+	if req, ok := msg.(*jsonrpc.Request); ok {
+		return req.Method, true
+	}
+	return "", true // a response: the SDK rejects it in a stateless server
+}
+
+// limits holds one token bucket per learner. Learners are few, so the map is not pruned.
+type limits struct {
+	mu     sync.Mutex
+	perMin int
+	clock  clock.Clock
+	users  map[uuid.UUID]*rate.Limiter
+}
+
+func newLimits(perMin int, c clock.Clock) *limits {
+	return &limits{perMin: perMin, clock: c, users: map[uuid.UUID]*rate.Limiter{}}
+}
+
+func (l *limits) allow(user uuid.UUID) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	lim, ok := l.users[user]
+	if !ok {
+		lim = rate.NewLimiter(rate.Limit(float64(l.perMin)/60), l.perMin)
+		l.users[user] = lim
+	}
+	return lim.AllowN(l.clock.Now(), 1)
+}
+
+// describe names the error types only; the text of a database error can quote input.
+func describe(err error) string {
+	var parts []string
+	for e := err; e != nil && len(parts) < 8; e = errors.Unwrap(e) {
+		parts = append(parts, fmt.Sprintf("%T", e))
+	}
+	return strings.Join(parts, ": ")
 }
 
 func writeJSON(w http.ResponseWriter, status int, body string) {
@@ -154,7 +285,7 @@ func routeLabel(pattern string) string {
 		return "healthz"
 	case routeReady:
 		return "readyz"
-	case routeMCP:
+	case routeMCP, routeBearer:
 		return "mcp"
 	}
 	return "unmatched"
