@@ -3,6 +3,7 @@ package mcpserver
 
 import (
 	"context"
+	_ "embed"
 	"fmt"
 	"log/slog"
 	"time"
@@ -13,8 +14,11 @@ import (
 	"github.com/thisizaro/kioku/internal/clock"
 )
 
-const instructions = "Kioku is the learner's long-term memory for Japanese. " +
-	"This is a connection test: call ping when asked whether Kioku is reachable."
+// instructions is the teaching protocol Claude receives with the connector (ARCHITECTURE 10).
+// It is plain text in a file so it can be tuned and reviewed like code.
+//
+//go:embed instructions.md
+var instructions string
 
 var ist = time.FixedZone("IST", 5*60*60+30*60)
 

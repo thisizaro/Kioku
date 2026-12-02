@@ -1,0 +1,888 @@
+[
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Save words you just taught so they get scheduled for review. Safe to call again with the same words: a word already saved keeps its meaning, reading and schedule, and only gains a missing example. Call after introducing new words, or include them in end_session instead.",
+    "inputSchema": {
+      "properties": {
+        "session_id": {
+          "description": "the session_id returned by start_session",
+          "type": "string"
+        },
+        "words": {
+          "description": "1 to 30 words",
+          "items": {
+            "properties": {
+              "example_en": {
+                "description": "its English translation (up to 200 chars)",
+                "type": "string"
+              },
+              "example_ja": {
+                "description": "one natural example sentence from the lesson (up to 200 chars)",
+                "type": "string"
+              },
+              "meaning": {
+                "description": "short English meaning (1 to 120 chars)",
+                "type": "string"
+              },
+              "part_of_speech": {
+                "description": "noun, verb, i_adj, na_adj, adverb, expression, particle, counter or other",
+                "type": "string"
+              },
+              "reading": {
+                "description": "kana reading, e.g. さがす (1 to 60 chars)",
+                "type": "string"
+              },
+              "tags": {
+                "description": "up to 5 short tags",
+                "items": {
+                  "type": "string"
+                },
+                "type": [
+                  "null",
+                  "array"
+                ]
+              },
+              "word": {
+                "description": "the word as written, e.g. 探す or コーヒー (1 to 40 chars)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "word",
+              "reading",
+              "meaning"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        }
+      },
+      "required": [
+        "words"
+      ],
+      "type": "object"
+    },
+    "name": "add_words",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "added": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "first_review": {
+                "type": "string"
+              },
+              "word": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "word",
+              "first_review"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "already_known": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "encounters": {
+                "type": "integer"
+              },
+              "first_seen": {
+                "type": "string"
+              },
+              "word": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "word",
+              "first_seen",
+              "encounters"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "session_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "session_id",
+        "added",
+        "already_known"
+      ],
+      "type": "object"
+    },
+    "title": "Save words taught"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Call this at the END of every lesson, even a short one, and in voice mode. It saves everything in one call: summary, new words, review results, next-lesson plan and speaking metrics. Include items even if you already saved some mid-lesson; duplicates are handled safely.",
+    "inputSchema": {
+      "properties": {
+        "english_switches": {
+          "description": "how many times the learner switched to English",
+          "type": [
+            "null",
+            "integer"
+          ]
+        },
+        "good_sentences": {
+          "description": "up to 5 sentences the learner said well, verbatim",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "longest_japanese_stretch_min": {
+          "description": "longest stretch the learner stayed in Japanese, minutes, your estimate",
+          "type": [
+            "null",
+            "number"
+          ]
+        },
+        "minutes": {
+          "description": "1 to 240; omit to use wall-clock time",
+          "type": [
+            "null",
+            "integer"
+          ]
+        },
+        "mode": {
+          "description": "text, voice or mixed",
+          "type": "string"
+        },
+        "new_words": {
+          "description": "words taught in this lesson, up to 30",
+          "items": {
+            "properties": {
+              "example_en": {
+                "description": "its English translation (up to 200 chars)",
+                "type": "string"
+              },
+              "example_ja": {
+                "description": "one natural example sentence from the lesson (up to 200 chars)",
+                "type": "string"
+              },
+              "meaning": {
+                "description": "short English meaning (1 to 120 chars)",
+                "type": "string"
+              },
+              "part_of_speech": {
+                "description": "noun, verb, i_adj, na_adj, adverb, expression, particle, counter or other",
+                "type": "string"
+              },
+              "reading": {
+                "description": "kana reading, e.g. さがす (1 to 60 chars)",
+                "type": "string"
+              },
+              "tags": {
+                "description": "up to 5 short tags",
+                "items": {
+                  "type": "string"
+                },
+                "type": [
+                  "null",
+                  "array"
+                ]
+              },
+              "word": {
+                "description": "the word as written, e.g. 探す or コーヒー (1 to 40 chars)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "word",
+              "reading",
+              "meaning"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "next_plan": {
+          "description": "what to do next lesson (up to 300 chars)",
+          "type": "string"
+        },
+        "reviews": {
+          "description": "graded reviews, up to 30",
+          "items": {
+            "properties": {
+              "mode": {
+                "description": "production (default) = you asked how to say it; woven = learner used it unprompted in conversation; recognition_voice = asked the meaning, voice mode only",
+                "type": "string"
+              },
+              "note": {
+                "description": "optional, up to 200 chars",
+                "type": "string"
+              },
+              "result": {
+                "description": "recalled = produced it with no help; recalled_with_hint = got it after a hint; failed = could not produce it",
+                "type": "string"
+              },
+              "word": {
+                "description": "the word as written",
+                "type": "string"
+              }
+            },
+            "required": [
+              "word",
+              "result"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "session_id": {
+          "description": "the session_id returned by start_session",
+          "type": "string"
+        },
+        "summary": {
+          "description": "2 to 4 sentences: what you did and how it went (up to 600 chars)",
+          "type": "string"
+        }
+      },
+      "required": [
+        "summary"
+      ],
+      "type": "object"
+    },
+    "name": "end_session",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "due_tomorrow": {
+          "type": "integer"
+        },
+        "saved": {
+          "additionalProperties": false,
+          "properties": {
+            "duplicates": {
+              "type": "integer"
+            },
+            "reviews": {
+              "type": "integer"
+            },
+            "words_added": {
+              "type": "integer"
+            },
+            "words_known": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "words_added",
+            "words_known",
+            "reviews",
+            "duplicates"
+          ],
+          "type": "object"
+        },
+        "session": {
+          "additionalProperties": false,
+          "properties": {
+            "local_date": {
+              "type": "string"
+            },
+            "minutes": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "minutes",
+            "local_date"
+          ],
+          "type": "object"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "streak": {
+          "additionalProperties": false,
+          "properties": {
+            "current": {
+              "type": "integer"
+            },
+            "longest": {
+              "type": "integer"
+            },
+            "practiced_today": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "current",
+            "longest",
+            "practiced_today"
+          ],
+          "type": "object"
+        },
+        "unknown": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        }
+      },
+      "required": [
+        "session_id",
+        "saved",
+        "unknown",
+        "session",
+        "streak",
+        "due_tomorrow"
+      ],
+      "type": "object"
+    },
+    "title": "Save and finish the lesson"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Returns the server time in UTC and IST.",
+    "inputSchema": {
+      "type": "object"
+    },
+    "name": "ping",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "now_ist": {
+          "type": "string"
+        },
+        "now_utc": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "now_utc",
+        "now_ist"
+      ],
+      "type": "object"
+    },
+    "title": "Check the connection"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Report how the learner did on review words. Grade honestly: recalled = produced it with no help; recalled_with_hint = needed a hint; failed = couldn't produce it. Only grade a woven word if the learner USED it correctly without being prompted; if they merely understood you, don't report it. Each word counts once per lesson; duplicates are ignored.",
+    "inputSchema": {
+      "properties": {
+        "reviews": {
+          "description": "1 to 30 reviews",
+          "items": {
+            "properties": {
+              "mode": {
+                "description": "production (default) = you asked how to say it; woven = learner used it unprompted in conversation; recognition_voice = asked the meaning, voice mode only",
+                "type": "string"
+              },
+              "note": {
+                "description": "optional, up to 200 chars",
+                "type": "string"
+              },
+              "result": {
+                "description": "recalled = produced it with no help; recalled_with_hint = got it after a hint; failed = could not produce it",
+                "type": "string"
+              },
+              "word": {
+                "description": "the word as written",
+                "type": "string"
+              }
+            },
+            "required": [
+              "word",
+              "result"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "session_id": {
+          "description": "the session_id returned by start_session",
+          "type": "string"
+        }
+      },
+      "required": [
+        "reviews"
+      ],
+      "type": "object"
+    },
+    "name": "record_reviews",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "duplicates": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "recorded": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "interval_days": {
+                "type": "integer"
+              },
+              "next_review": {
+                "type": "string"
+              },
+              "result": {
+                "type": "string"
+              },
+              "word": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "word",
+              "result",
+              "next_review",
+              "interval_days"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "unknown": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        }
+      },
+      "required": [
+        "session_id",
+        "recorded",
+        "duplicates",
+        "unknown"
+      ],
+      "type": "object"
+    },
+    "title": "Record review results"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Check whether the learner already knows a word. Accepts Japanese (kanji or kana), romaji, or English.",
+    "inputSchema": {
+      "properties": {
+        "limit": {
+          "description": "max results, 1 to 20, default 8",
+          "type": "integer"
+        },
+        "query": {
+          "description": "Japanese (kanji or kana), romaji, or English (1 to 60 chars)",
+          "type": "string"
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "type": "object"
+    },
+    "name": "search_words",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "results": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "first_seen": {
+                "type": "string"
+              },
+              "lapses": {
+                "type": "integer"
+              },
+              "meaning": {
+                "type": "string"
+              },
+              "next_review": {
+                "type": "string"
+              },
+              "reading": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string"
+              },
+              "word": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "word",
+              "reading",
+              "meaning",
+              "first_seen",
+              "state",
+              "next_review",
+              "lapses"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "total_words": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "total_words",
+        "results"
+      ],
+      "type": "object"
+    },
+    "title": "Search learned words"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Call this FIRST at the start of any Japanese practice conversation, before your first teaching reply. It opens (or resumes) today's lesson and returns everything you need: the learner profile and teaching notes, streak, last lesson's plan and words due for review. Pass mode \"voice\" when in voice mode.",
+    "inputSchema": {
+      "properties": {
+        "max_reviews": {
+          "description": "override the number of due words returned, 0 to 30; defaults to the profile cap for the mode",
+          "type": [
+            "null",
+            "integer"
+          ]
+        },
+        "mode": {
+          "description": "text (default) or voice",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "start_session",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "last_session": {
+          "additionalProperties": false,
+          "properties": {
+            "date": {
+              "type": "string"
+            },
+            "days_ago": {
+              "type": "integer"
+            },
+            "english_switches": {
+              "type": [
+                "null",
+                "integer"
+              ]
+            },
+            "good_sentences": {
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "null",
+                "array"
+              ]
+            },
+            "longest_jp_stretch_min": {
+              "type": [
+                "null",
+                "number"
+              ]
+            },
+            "next_plan": {
+              "type": "string"
+            },
+            "summary": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "date",
+            "days_ago",
+            "summary",
+            "next_plan",
+            "good_sentences"
+          ],
+          "type": [
+            "null",
+            "object"
+          ]
+        },
+        "learner": {
+          "additionalProperties": false,
+          "properties": {
+            "days_left": {
+              "type": [
+                "null",
+                "integer"
+              ]
+            },
+            "goal": {
+              "type": "string"
+            },
+            "goal_deadline": {
+              "type": "string"
+            },
+            "interests": {
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "null",
+                "array"
+              ]
+            },
+            "level": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "native_language": {
+              "type": "string"
+            },
+            "romaji": {
+              "type": "boolean"
+            },
+            "teaching_notes": {
+              "type": "string"
+            },
+            "transcription_quirks": {
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "null",
+                "array"
+              ]
+            }
+          },
+          "required": [
+            "name",
+            "romaji",
+            "native_language",
+            "interests",
+            "teaching_notes",
+            "transcription_quirks"
+          ],
+          "type": "object"
+        },
+        "onboarding_needed": {
+          "type": "boolean"
+        },
+        "resumed": {
+          "type": "boolean"
+        },
+        "reviews": {
+          "additionalProperties": false,
+          "properties": {
+            "due_total": {
+              "type": "integer"
+            },
+            "items": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "example_ja": {
+                    "type": "string"
+                  },
+                  "lapses": {
+                    "type": "integer"
+                  },
+                  "last_result": {
+                    "type": "string"
+                  },
+                  "meaning": {
+                    "type": "string"
+                  },
+                  "reading": {
+                    "type": "string"
+                  },
+                  "suggested_mode": {
+                    "type": "string"
+                  },
+                  "word": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "word",
+                  "reading",
+                  "meaning",
+                  "lapses",
+                  "suggested_mode"
+                ],
+                "type": "object"
+              },
+              "type": [
+                "null",
+                "array"
+              ]
+            }
+          },
+          "required": [
+            "due_total",
+            "items"
+          ],
+          "type": "object"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "stats": {
+          "additionalProperties": false,
+          "properties": {
+            "minutes_last_7d": {
+              "type": "integer"
+            },
+            "sessions_total": {
+              "type": "integer"
+            },
+            "words_mature": {
+              "type": "integer"
+            },
+            "words_total": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "words_total",
+            "words_mature",
+            "sessions_total",
+            "minutes_last_7d"
+          ],
+          "type": "object"
+        },
+        "streak": {
+          "additionalProperties": false,
+          "properties": {
+            "current": {
+              "type": "integer"
+            },
+            "longest": {
+              "type": "integer"
+            },
+            "practiced_today": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "current",
+            "longest",
+            "practiced_today"
+          ],
+          "type": "object"
+        },
+        "today": {
+          "additionalProperties": false,
+          "properties": {
+            "local_date": {
+              "type": "string"
+            },
+            "local_time": {
+              "type": "string"
+            },
+            "timezone": {
+              "type": "string"
+            },
+            "weekday": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "local_date",
+            "weekday",
+            "local_time",
+            "timezone"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "session_id",
+        "resumed",
+        "onboarding_needed",
+        "today",
+        "learner",
+        "streak",
+        "last_session",
+        "reviews",
+        "stats"
+      ],
+      "type": "object"
+    },
+    "title": "Start or resume a Japanese lesson"
+  }
+]
