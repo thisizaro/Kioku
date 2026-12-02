@@ -16,7 +16,7 @@ Live checklist. Agents update the Status block and tick tasks as they finish the
 
 Steps only the maintainer can do, and questions an agent parked instead of deciding. Newest last. Each entry: what, why, exact commands, how to verify.
 
-1. **[M0, T0.4] Deploy the spike and test it in Claude.** Use ARCHITECTURE 15.2 steps 0, 1, 2 and 5 only: M0 needs no Neon, no migrate step and none of those three secrets. Not run by the agent:
+1. **[M0, T0.4] Deploy the spike and test it in Claude.** This is for the `m0-spike` branch; from `m1-core-memory` on, `SPIKE_TOKEN` is gone and the M1 deploy (T1.11) needs `DATABASE_URL`, `TOKEN_PEPPER` and `PUBLIC_BASE_URL` too. Use ARCHITECTURE 15.2 steps 0, 1, 2 and 5 only: M0 needs no Neon, no migrate step and none of those three secrets. Not run by the agent:
 
    ```bash
    printf %s "$(openssl rand -hex 32)" | gcloud secrets create kioku-spike-token --data-file=-
@@ -109,7 +109,7 @@ Carried over from the M0 reviews:
 - [x] T1.2 Database: one contract suite for both stores; migrations locked; 26 mutants, 2 survivors fixed (DEC-0032, INC-0008)
 - [ ] T1.3 Tokens and users
 - [x] T1.4 Time and normalisation: QA found 6 bugs, all fixed with its tests; fuzzed; 100% coverage (DEC-0033). Done before T1.3, which depends on neither
-- [ ] T1.5 SRS core
+- [x] T1.5 SRS core: interval sequence from 9.3 reproduced; same schedule in every zone; QA found 6 edge bugs, fixed with its tests (DEC-0034)
 - [ ] T1.6 Sessions and streaks
 - [ ] T1.7 Words and reviews
 - [ ] T1.8 Context bundle and formatting
