@@ -24,6 +24,7 @@ import (
 	"github.com/thisizaro/kioku/internal/srs"
 	"github.com/thisizaro/kioku/internal/store/postgres"
 	"github.com/thisizaro/kioku/internal/store/postgres/pgtest"
+	"github.com/thisizaro/kioku/internal/web"
 )
 
 const pepper = "0123456789abcdef0123456789abcdef"
@@ -75,10 +76,13 @@ func start(t *testing.T) *harness {
 	}
 	logs := &lockedBuffer{}
 	logger := logging.New(logs, slog.LevelInfo)
+	lessons := app.NewLessons(db, clock.Real{}, srs.NewScheduler())
+	dashboard := web.New(web.Options{Lessons: lessons, Tokens: svc.ForLabel(auth.LabelDashboard),
+		Secret: []byte(pepper), Clock: clock.Real{}, Logger: logger})
 	h := httpserver.New(httpserver.Options{
 		AllowedHosts: []string{"127.0.0.1"}, Tokens: svc.ForLabel(auth.LabelConnector), Ready: db.Ping,
-		MCP:    mcpserver.New("e2e", clock.Real{}, logger, mcpserver.WithLessons(app.NewLessons(db, clock.Real{}, srs.NewScheduler()))),
-		Logger: logger, Clock: clock.Real{},
+		MCP:    mcpserver.New("e2e", clock.Real{}, logger, mcpserver.WithLessons(lessons)),
+		Logger: logger, Clock: clock.Real{}, Dashboard: dashboard,
 	})
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
