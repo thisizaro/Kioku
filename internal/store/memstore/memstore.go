@@ -20,7 +20,8 @@ import (
 
 type state struct {
 	users    map[uuid.UUID]store.User
-	profiles map[uuid.UUID]bool
+	profiles map[uuid.UUID]store.Profile
+	notes    map[uuid.UUID]store.SessionNotes
 	tokens   map[uuid.UUID]store.Token
 	sessions map[uuid.UUID]store.Session
 	words    map[uuid.UUID]store.Word
@@ -29,7 +30,7 @@ type state struct {
 }
 
 func (s state) clone() state {
-	return state{users: maps.Clone(s.users), profiles: maps.Clone(s.profiles), tokens: maps.Clone(s.tokens), sessions: maps.Clone(s.sessions), words: maps.Clone(s.words), cards: maps.Clone(s.cards), logs: maps.Clone(s.logs)}
+	return state{users: maps.Clone(s.users), profiles: maps.Clone(s.profiles), notes: maps.Clone(s.notes), tokens: maps.Clone(s.tokens), sessions: maps.Clone(s.sessions), words: maps.Clone(s.words), cards: maps.Clone(s.cards), logs: maps.Clone(s.logs)}
 }
 
 // DB implements store.DB.
@@ -40,7 +41,7 @@ type DB struct {
 
 // New returns an empty store.
 func New() *DB {
-	return &DB{data: state{users: map[uuid.UUID]store.User{}, profiles: map[uuid.UUID]bool{}, tokens: map[uuid.UUID]store.Token{}, sessions: map[uuid.UUID]store.Session{}, words: map[uuid.UUID]store.Word{}, cards: map[uuid.UUID]store.Card{}, logs: map[uuid.UUID]store.ReviewLog{}}}
+	return &DB{data: state{users: map[uuid.UUID]store.User{}, profiles: map[uuid.UUID]store.Profile{}, notes: map[uuid.UUID]store.SessionNotes{}, tokens: map[uuid.UUID]store.Token{}, sessions: map[uuid.UUID]store.Session{}, words: map[uuid.UUID]store.Word{}, cards: map[uuid.UUID]store.Card{}, logs: map[uuid.UUID]store.ReviewLog{}}}
 }
 
 // InTx implements store.DB.
@@ -143,10 +144,11 @@ func (t *tx) CreateProfile(ctx context.Context, userID uuid.UUID) error {
 	if _, ok := t.data.users[userID]; !ok {
 		return t.fail(store.ErrNotFound)
 	}
-	if t.data.profiles[userID] {
+	if _, taken := t.data.profiles[userID]; taken {
 		return t.fail(store.ErrDuplicate)
 	}
-	t.data.profiles[userID] = true
+	t.data.profiles[userID] = store.Profile{UserID: userID, NativeLanguage: "English", Romaji: true,
+		Interests: []string{}, Quirks: []string{}, ReviewCapText: 15, ReviewCapVoice: 10}
 	return nil
 }
 
@@ -300,6 +302,32 @@ func (t *tx) OpenSessionsIdleSince(ctx context.Context, userID uuid.UUID, before
 	return out, nil
 }
 
+// practice reports whether a session counts toward a streak (ARCHITECTURE 9.6).
+func (t *tx) practice(s store.Session) bool {
+	minutes := s.Minutes
+	if s.Status == store.SessionOpen {
+		minutes = int(math.Ceil(s.LastActivityAt.Sub(s.StartedAt).Minutes()))
+	}
+	reviews, words := 0, 0
+	for _, l := range t.data.logs {
+		if l.SessionID == s.ID {
+			reviews++
+		}
+	}
+	for _, w := range t.data.words {
+		if w.FirstSessionID == s.ID {
+			words++
+		}
+	}
+	return minutes >= store.PracticeMinutes || reviews >= store.PracticeReviews || words >= store.PracticeWords
+}
+
+// meaningful reports whether a finished session is worth reporting: saved with a summary, or
+// long enough to be practice. An abandoned empty session is not (DEC-0038).
+func (t *tx) meaningful(s store.Session) bool {
+	return t.data.notes[s.ID].Summary != "" || t.practice(s)
+}
+
 // PracticeDays implements store.Tx.
 func (t *tx) PracticeDays(ctx context.Context, userID uuid.UUID) ([]domain.Date, error) {
 	if err := t.check(ctx); err != nil {
@@ -307,23 +335,7 @@ func (t *tx) PracticeDays(ctx context.Context, userID uuid.UUID) ([]domain.Date,
 	}
 	var out []domain.Date
 	for _, s := range t.data.sessions {
-		minutes := s.Minutes
-		if s.Status == store.SessionOpen {
-			minutes = int(math.Ceil(s.LastActivityAt.Sub(s.StartedAt).Minutes())) // as Close rounds
-		}
-		reviews, words := 0, 0
-		for _, l := range t.data.logs {
-			if l.SessionID == s.ID {
-				reviews++
-			}
-		}
-		for _, w := range t.data.words {
-			if w.FirstSessionID == s.ID {
-				words++
-			}
-		}
-		counts := minutes >= store.PracticeMinutes || reviews >= store.PracticeReviews || words >= store.PracticeWords
-		if s.UserID == userID && counts && !slices.Contains(out, s.LocalDate) {
+		if s.UserID == userID && t.practice(s) && !slices.Contains(out, s.LocalDate) {
 			out = append(out, s.LocalDate)
 		}
 	}
@@ -482,4 +494,94 @@ func (t *tx) SearchWords(ctx context.Context, userID uuid.UUID, q store.WordQuer
 		out = append(out, h.wc)
 	}
 	return out, total, nil
+}
+
+func (t *tx) Profile(ctx context.Context, userID uuid.UUID) (store.Profile, error) {
+	if err := t.check(ctx); err != nil {
+		return store.Profile{}, err
+	}
+	p, ok := t.data.profiles[userID]
+	if !ok {
+		return store.Profile{}, store.ErrNotFound
+	}
+	p.Interests, p.Quirks = slices.Clone(p.Interests), slices.Clone(p.Quirks)
+	return p, nil
+}
+
+func (t *tx) SetSessionNotes(ctx context.Context, id uuid.UUID, n store.SessionNotes) error {
+	if err := t.check(ctx); err != nil {
+		return err
+	}
+	if store.HasNUL(append([]string{n.Summary, n.NextPlan}, n.GoodSentences...)...) {
+		return t.fail(store.ErrInvalidText)
+	}
+	if _, ok := t.data.sessions[id]; ok {
+		n.GoodSentences = slices.Clone(n.GoodSentences)
+		t.data.notes[id] = n
+	}
+	return nil
+}
+
+func (t *tx) LastFinishedSession(ctx context.Context, userID, except uuid.UUID) (store.Session, store.SessionNotes, error) {
+	if err := t.check(ctx); err != nil {
+		return store.Session{}, store.SessionNotes{}, err
+	}
+	var best store.Session
+	for _, s := range t.data.sessions {
+		if s.UserID == userID && s.ID != except && s.Status != store.SessionOpen && t.meaningful(s) && (best.ID == uuid.Nil || s.EndedAt.After(best.EndedAt)) {
+			best = s
+		}
+	}
+	if best.ID == uuid.Nil {
+		return store.Session{}, store.SessionNotes{}, store.ErrNotFound
+	}
+	n, ok := t.data.notes[best.ID]
+	if !ok {
+		n = store.SessionNotes{GoodSentences: []string{}, EnglishSwitches: -1}
+	}
+	n.GoodSentences = slices.Clone(n.GoodSentences)
+	return best, n, nil
+}
+
+func (t *tx) DueCards(ctx context.Context, userID uuid.UUID, before time.Time, limit int) ([]store.WordCard, int, error) {
+	if err := t.check(ctx); err != nil {
+		return nil, 0, err
+	}
+	var due []store.WordCard
+	for _, c := range t.data.cards {
+		if c.UserID == userID && c.Due.Before(before) {
+			due = append(due, store.WordCard{Word: t.data.words[c.WordID], Card: c})
+		}
+	}
+	slices.SortFunc(due, func(a, b store.WordCard) int {
+		return cmp.Or(a.Card.Due.Compare(b.Card.Due), strings.Compare(a.Card.ID.String(), b.Card.ID.String()))
+	})
+	return due[:min(len(due), max(limit, 0))], len(due), nil
+}
+
+func (t *tx) Stats(ctx context.Context, userID uuid.UUID, matureStability float64, since time.Time) (store.Stats, error) {
+	if err := t.check(ctx); err != nil {
+		return store.Stats{}, err
+	}
+	var s store.Stats
+	for _, w := range t.data.words {
+		if w.UserID == userID {
+			s.Words++
+		}
+	}
+	for _, c := range t.data.cards {
+		if c.UserID == userID && c.State == 2 && c.Stability >= matureStability {
+			s.MatureWords++
+		}
+	}
+	for _, x := range t.data.sessions {
+		if x.UserID != userID || x.Status == store.SessionOpen || !t.meaningful(x) {
+			continue
+		}
+		s.Sessions++
+		if !x.StartedAt.Before(since) {
+			s.MinutesSince += x.Minutes
+		}
+	}
+	return s, nil
 }

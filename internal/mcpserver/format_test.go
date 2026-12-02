@@ -1,0 +1,93 @@
+package mcpserver
+
+import (
+	"flag"
+	"os"
+	"strings"
+	"testing"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+
+	"github.com/thisizaro/kioku/internal/app"
+	"github.com/thisizaro/kioku/internal/domain"
+)
+
+var update = flag.Bool("update", false, "rewrite golden files")
+
+func golden(t *testing.T, name, got string) {
+	t.Helper()
+	path := "testdata/" + name
+	if *update {
+		if err := os.WriteFile(path, []byte(got), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != string(want) {
+		t.Errorf("%s differs; run go test -update after checking:\n--- got\n%s\n--- want\n%s", name, got, want)
+	}
+}
+
+// A learner several weeks in, with everything filled in.
+func seededBundle() app.Bundle {
+	d := func(m, day int) domain.Date { return domain.Date{Year: 2026 + m/13, Month: 12, Day: day} }
+	return app.Bundle{
+		SessionID: uuid.MustParse("0b7e1f52-8a53-4f0e-9d51-6f1a3c1f7a01"), Mode: "voice",
+		Today: app.Today{Date: d(0, 8), Weekday: "Tue", Time: "21:40", Zone: "IST"},
+		Learner: app.Learner{Name: "Aranya", Level: "upper_beginner", Goal: "basic conversation",
+			GoalDeadline: domain.Date{Year: 2027, Month: 3, Day: 1}, DaysLeft: 83, Romaji: false, NativeLanguage: "English",
+			Interests:     []string{"Black Clover (Asta)", "Naruto", "Attack on Titan", "Dr. Stone", "coding", "internship in Bhubaneswar"},
+			Quirks:        []string{`"Asta" is transcribed as "ashita"`, "Japanese sometimes arrives in Devanagari script"},
+			TeachingNotes: "Mostly Japanese, but keep questions short; gloss each new word. Max one new word per question."},
+		Streak: domain.Streak{Current: 6, Longest: 9},
+		LastSession: &app.LastSession{Date: d(0, 7), DaysAgo: 1,
+			Summary:  "Talked about Naruto; struggled with を vs が with 好き.",
+			NextPlan: "Practise 好き/嫌い with reasons.", GoodSentences: []string{"ナルトが好きです。", "毎日コードを書きます。"},
+			LongestJPStretchMin: 3.5, EnglishSwitches: 4},
+		Reviews: app.DueReviews{DueTotal: 12, Items: []app.ReviewItem{
+			{Word: "探す", Reading: "さがす", Meaning: "to look for", SuggestedMode: "production", LastResult: "failed", Lapses: 1},
+			{Word: "便利", Reading: "べんり", Meaning: "convenient", SuggestedMode: "woven"},
+			{Word: "毎日", Reading: "まいにち", Meaning: "every day", SuggestedMode: "woven"},
+			{Word: "好き", Reading: "すき", Meaning: "liked", SuggestedMode: "production"},
+			{Word: "嫌い", Reading: "きらい", Meaning: "disliked", SuggestedMode: "production"},
+			{Word: "理由", Reading: "りゆう", Meaning: "reason", SuggestedMode: "production"},
+			{Word: "仕事", Reading: "しごと", Meaning: "work, job", SuggestedMode: "production"},
+			{Word: "書く", Reading: "かく", Meaning: "to write", SuggestedMode: "production"},
+		}},
+		Stats: app.BundleStats{WordsTotal: 64, WordsMature: 11, SessionsTotal: 22, MinutesLast7d: 140},
+	}
+}
+
+func TestStartTextGolden(t *testing.T) {
+	text := StartText(seededBundle())
+	golden(t, "start_session.golden.txt", text)
+	if n := utf8.RuneCountInString(text); n > 1500 {
+		t.Errorf("%d characters, NFR-7 allows about 1500", n)
+	}
+}
+
+func TestStartTextNewLearner(t *testing.T) {
+	b := app.Bundle{Mode: "text", OnboardingNeeded: true, Today: app.Today{Date: domain.Date{Year: 2026, Month: 12, Day: 9}, Weekday: "Wed", Time: "08:00", Zone: "IST"},
+		Learner: app.Learner{Name: "New", Romaji: true}, Reviews: app.DueReviews{Items: []app.ReviewItem{}}}
+	golden(t, "start_session_new.golden.txt", StartText(b))
+}
+
+// Lines from the learner's own data must not break the layout.
+func TestStartTextKeepsOneLinePerField(t *testing.T) {
+	b := seededBundle()
+	b.LastSession.Summary = "line one\nline two\r\nthree"
+	b.Learner.TeachingNotes = strings.Repeat("長", 3000)
+	text := StartText(b)
+	for _, line := range strings.Split(text, "\n") {
+		if strings.HasPrefix(line, "line two") || strings.HasPrefix(line, "three") {
+			t.Errorf("a newline in learner text started a line: %q", line)
+		}
+	}
+	if n := utf8.RuneCountInString(text); n > 2500 {
+		t.Errorf("long teaching notes are not shortened: %d characters", n)
+	}
+}

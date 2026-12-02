@@ -33,3 +33,7 @@ func TestSessionsOnPostgres(t *testing.T) {
 func TestWordsOnPostgres(t *testing.T) {
 	wordsSuite(t, openPostgres)
 }
+
+func TestBundleOnPostgres(t *testing.T) {
+	bundleCheck(t, openPostgres(t))
+}

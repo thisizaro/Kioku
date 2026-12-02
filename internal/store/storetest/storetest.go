@@ -5,6 +5,8 @@ package storetest
 import (
 	"context"
 	"errors"
+	"fmt"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -56,6 +58,10 @@ func Run(t *testing.T, open func(t *testing.T) store.DB) {
 		"cards and reviews":                 cardsAndReviews,
 		"search":                            search,
 		"practice day by reviews and words": practiceByWork,
+		"profile defaults":                  profileDefaults,
+		"session notes":                     sessionNotes,
+		"due cards":                         dueCards,
+		"stats":                             stats,
 		"cancelled context":                 cancelledContext,
 	} {
 		t.Run(name, func(t *testing.T) { f(t, open(t)) })
@@ -884,5 +890,120 @@ func practiceByWork(t *testing.T, db store.DB) {
 			t.Errorf("got %v, want %v", got, want)
 		}
 		return err
+	})
+}
+
+func profileDefaults(t *testing.T, db store.DB) {
+	u := withUser(t, db)
+	inTx(t, db, func(ctx context.Context, tx store.Tx) error { return tx.CreateProfile(ctx, u.ID) })
+	inTx(t, db, func(ctx context.Context, tx store.Tx) error {
+		p, err := tx.Profile(ctx, u.ID)
+		want := store.Profile{UserID: u.ID, NativeLanguage: "English", Romaji: true, Interests: []string{}, Quirks: []string{},
+			ReviewCapText: 15, ReviewCapVoice: 10}
+		if err != nil || !reflect.DeepEqual(p, want) {
+			t.Errorf("got %+v %v, want %+v", p, err, want)
+		}
+		if _, err := tx.Profile(ctx, uuid.New()); !errors.Is(err, store.ErrNotFound) {
+			t.Errorf("missing profile: %v", err)
+		}
+		return nil
+	})
+}
+
+func sessionNotes(t *testing.T, db store.DB) {
+	u := withUser(t, db)
+	old, last, current := NewSession(u.ID, at, day), NewSession(u.ID, at.Add(time.Hour), day), NewSession(u.ID, at.Add(3*time.Hour), day)
+	notes := store.SessionNotes{Summary: "話した", NextPlan: "好き/嫌い", GoodSentences: []string{"ナルトが好きです。", `"q"`},
+		LongestJPStretchMin: 4.5, EnglishSwitches: 0}
+	inTx(t, db, func(ctx context.Context, tx store.Tx) error {
+		if _, _, err := tx.LastFinishedSession(ctx, u.ID, uuid.Nil); !errors.Is(err, store.ErrNotFound) {
+			t.Errorf("no finished session yet: %v", err)
+		}
+		for _, s := range []store.Session{old, last, current} {
+			if err := tx.CreateSession(ctx, s); err != nil {
+				return err
+			}
+		}
+		if err := tx.EndSession(ctx, old.ID, store.SessionAutoClosed, at.Add(30*time.Minute), 30); err != nil {
+			return err
+		}
+		if err := tx.EndSession(ctx, last.ID, store.SessionClosed, at.Add(2*time.Hour), 60); err != nil {
+			return err
+		}
+		if err := tx.EndSession(ctx, current.ID, store.SessionClosed, at.Add(4*time.Hour), 60); err != nil {
+			return err
+		}
+		return tx.SetSessionNotes(ctx, last.ID, notes)
+	})
+	inTx(t, db, func(ctx context.Context, tx store.Tx) error {
+		s, n, err := tx.LastFinishedSession(ctx, u.ID, current.ID)
+		if err != nil || s.ID != last.ID || !reflect.DeepEqual(n, notes) {
+			t.Errorf("got %+v %+v %v", s, n, err)
+		}
+		s, n, err = tx.LastFinishedSession(ctx, u.ID, uuid.Nil)
+		if err != nil || s.ID != current.ID || n.Summary != "" || n.EnglishSwitches != -1 || n.GoodSentences == nil {
+			t.Errorf("without notes: %+v %+v %v", s, n, err)
+		}
+		return nil
+	})
+}
+
+func dueCards(t *testing.T, db store.DB) {
+	u, other := withUser(t, db), withUser(t, db)
+	s := withSession(t, db, u, at)
+	cutoff := at.Add(24 * time.Hour)
+	for i, due := range []time.Duration{3 * time.Hour, time.Hour, 23 * time.Hour, 24 * time.Hour, 48 * time.Hour} {
+		w, _ := upsert(t, db, NewWord(u.ID, fmt.Sprint("w", i), "m", s.ID), at)
+		inTx(t, db, func(ctx context.Context, tx store.Tx) error {
+			return tx.CreateCard(ctx, store.Card{ID: uuid.New(), UserID: u.ID, WordID: w.ID, Due: at.Add(due)})
+		})
+	}
+	ow, _ := upsert(t, db, NewWord(other.ID, "x", "m", uuid.Nil), at)
+	inTx(t, db, func(ctx context.Context, tx store.Tx) error {
+		return tx.CreateCard(ctx, store.Card{ID: uuid.New(), UserID: other.ID, WordID: ow.ID, Due: at})
+	})
+	inTx(t, db, func(ctx context.Context, tx store.Tx) error {
+		got, total, err := tx.DueCards(ctx, u.ID, cutoff, 2)
+		var names []string
+		for _, g := range got {
+			names = append(names, g.Word.Surface)
+		}
+		if err != nil || total != 3 || !slices.Equal(names, []string{"w1", "w0"}) {
+			t.Errorf("%v (total %d) %v", names, total, err)
+		}
+		return nil
+	})
+}
+
+func stats(t *testing.T, db store.DB) {
+	u := withUser(t, db)
+	s := withSession(t, db, u, at)
+	for i, st := range []struct {
+		state     int8
+		stability float64
+	}{{2, 30}, {2, 21}, {2, 20.9}, {3, 40}, {0, 0}} {
+		w, _ := upsert(t, db, NewWord(u.ID, fmt.Sprint("w", i), "m", s.ID), at)
+		inTx(t, db, func(ctx context.Context, tx store.Tx) error {
+			return tx.CreateCard(ctx, store.Card{ID: uuid.New(), UserID: u.ID, WordID: w.ID, Due: at, State: st.state, Stability: st.stability})
+		})
+	}
+	inTx(t, db, func(ctx context.Context, tx store.Tx) error {
+		recent, old := NewSession(u.ID, at.Add(time.Hour), day), NewSession(u.ID, at.Add(-8*24*time.Hour), day.AddDays(-8))
+		for _, x := range []store.Session{recent, old} {
+			if err := tx.CreateSession(ctx, x); err != nil {
+				return err
+			}
+		}
+		if err := tx.EndSession(ctx, recent.ID, store.SessionClosed, at.Add(2*time.Hour), 25); err != nil {
+			return err
+		}
+		return tx.EndSession(ctx, old.ID, store.SessionAutoClosed, at, 40)
+	})
+	inTx(t, db, func(ctx context.Context, tx store.Tx) error {
+		got, err := tx.Stats(ctx, u.ID, 21, at.Add(-7*24*time.Hour))
+		if want := (store.Stats{Words: 5, MatureWords: 2, Sessions: 2, MinutesSince: 25}); err != nil || got != want {
+			t.Errorf("got %+v %v, want %+v", got, err, want)
+		}
+		return nil
 	})
 }

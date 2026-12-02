@@ -68,6 +68,39 @@ type Session struct {
 	Minutes        int // 0 while open
 }
 
+// SessionNotes is what end_session records about a lesson.
+type SessionNotes struct {
+	Summary             string
+	NextPlan            string
+	GoodSentences       []string
+	LongestJPStretchMin float64 // 0 if not given
+	EnglishSwitches     int     // -1 if not given
+}
+
+// Profile is how to teach a learner.
+type Profile struct {
+	UserID         uuid.UUID
+	NativeLanguage string
+	Level          string
+	Goal           string
+	GoalDeadline   domain.Date // zero if none
+	Romaji         bool
+	TeachingNotes  string
+	Interests      []string
+	Quirks         []string // transcription quirks
+	ReviewCapText  int
+	ReviewCapVoice int
+	OnboardedAt    time.Time // zero until onboarding is done
+}
+
+// Stats are a learner's totals.
+type Stats struct {
+	Words        int
+	MatureWords  int // in review with stability of at least the given threshold
+	Sessions     int // closed or auto-closed
+	MinutesSince int // lesson minutes in sessions started since the given instant
+}
+
 // Word is a learned word, keyed by (UserID, SurfaceNorm).
 type Word struct {
 	ID             uuid.UUID
@@ -205,4 +238,14 @@ type Tx interface {
 	// SearchWords returns at most limit matches, exact surface or reading matches first, then
 	// by surface in byte order, and how many words the user has in total.
 	SearchWords(ctx context.Context, userID uuid.UUID, q WordQuery, limit int) ([]WordCard, int, error)
+
+	Profile(ctx context.Context, userID uuid.UUID) (Profile, error)
+	SetSessionNotes(ctx context.Context, id uuid.UUID, n SessionNotes) error
+	// LastFinishedSession is the user's closed or auto-closed session that ended last,
+	// leaving out except.
+	LastFinishedSession(ctx context.Context, userID, except uuid.UUID) (Session, SessionNotes, error)
+	// DueCards returns up to limit cards due before the instant, earliest first, and how many
+	// are due in all.
+	DueCards(ctx context.Context, userID uuid.UUID, before time.Time, limit int) ([]WordCard, int, error)
+	Stats(ctx context.Context, userID uuid.UUID, matureStability float64, since time.Time) (Stats, error)
 }

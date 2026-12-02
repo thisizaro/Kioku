@@ -224,6 +224,18 @@ func fromNull(t *time.Time) time.Time {
 	return t.UTC()
 }
 
+// practiceCondition says whether session s counts toward a streak (ARCHITECTURE 9.6). It
+// uses only s, so it can be added to any query on sessions s.
+var practiceCondition = fmt.Sprintf(`(
+	CASE WHEN s.status = 'open' THEN ceil(extract(epoch FROM s.last_activity_at - s.started_at) / 60)
+	     ELSE coalesce(s.minutes, 0) END >= %d
+	OR (SELECT count(*) FROM review_logs r WHERE r.user_id = s.user_id AND r.session_id = s.id) >= %d
+	OR (SELECT count(*) FROM words w WHERE w.user_id = s.user_id AND w.first_session_id = s.id) >= %d)`,
+	store.PracticeMinutes, store.PracticeReviews, store.PracticeWords)
+
+// meaningfulCondition leaves out abandoned empty sessions (DEC-0038).
+var meaningfulCondition = `(s.summary IS NOT NULL OR ` + practiceCondition + `)`
+
 const sessionColumns = `id, user_id, status, mode, started_at, last_activity_at, ended_at, local_date::text, coalesce(minutes, 0)`
 
 func scanSession(row pgx.Row) (store.Session, error) {
@@ -288,12 +300,8 @@ func (t tx) OpenSessionsIdleSince(ctx context.Context, userID uuid.UUID, before 
 
 func (t tx) PracticeDays(ctx context.Context, userID uuid.UUID) ([]domain.Date, error) {
 	rows, err := t.Query(ctx, `SELECT DISTINCT s.local_date::text FROM sessions s
-		WHERE s.user_id = $1 AND (
-			CASE WHEN s.status = 'open' THEN ceil(extract(epoch FROM s.last_activity_at - s.started_at) / 60)
-			     ELSE coalesce(s.minutes, 0) END >= $2
-			OR (SELECT count(*) FROM review_logs r WHERE r.user_id = $1 AND r.session_id = s.id) >= $3
-			OR (SELECT count(*) FROM words w WHERE w.user_id = $1 AND w.first_session_id = s.id) >= $4)
-		ORDER BY 1`, userID, store.PracticeMinutes, store.PracticeReviews, store.PracticeWords)
+		WHERE s.user_id = $1 AND `+practiceCondition+`
+		ORDER BY 1`, userID)
 	if err != nil {
 		return nil, wrap("practice days", err)
 	}
@@ -481,4 +489,121 @@ func nonNil(s []string) []string {
 		return []string{}
 	}
 	return s
+}
+
+func (t tx) Profile(ctx context.Context, userID uuid.UUID) (store.Profile, error) {
+	p := store.Profile{UserID: userID}
+	var deadline *string
+	var onboarded *time.Time
+	var interests, quirks string
+	err := t.QueryRow(ctx, `SELECT native_language, coalesce(level, ''), coalesce(goal, ''), goal_deadline::text, romaji,
+			teaching_notes, interests::text, transcription_quirks::text, review_cap_text, review_cap_voice, onboarded_at
+		FROM learner_profiles WHERE user_id = $1`, userID).
+		Scan(&p.NativeLanguage, &p.Level, &p.Goal, &deadline, &p.Romaji, &p.TeachingNotes, &interests, &quirks,
+			&p.ReviewCapText, &p.ReviewCapVoice, &onboarded)
+	if err != nil {
+		return store.Profile{}, wrap("profile", err)
+	}
+	if deadline != nil {
+		if p.GoalDeadline, err = domain.ParseDate(*deadline); err != nil {
+			return store.Profile{}, fmt.Errorf("profile deadline: %w", err)
+		}
+	}
+	if err := json.Unmarshal([]byte(interests), &p.Interests); err != nil {
+		return store.Profile{}, fmt.Errorf("profile interests: %w", err)
+	}
+	if err := json.Unmarshal([]byte(quirks), &p.Quirks); err != nil {
+		return store.Profile{}, fmt.Errorf("profile quirks: %w", err)
+	}
+	p.OnboardedAt = fromNull(onboarded)
+	return p, nil
+}
+
+func (t tx) SetSessionNotes(ctx context.Context, id uuid.UUID, n store.SessionNotes) error {
+	if store.HasNUL(append([]string{n.Summary, n.NextPlan}, n.GoodSentences...)...) {
+		return store.ErrInvalidText
+	}
+	good, err := json.Marshal(nonNil(n.GoodSentences))
+	if err != nil {
+		return fmt.Errorf("good sentences: %w", err)
+	}
+	var stretch *float64
+	if n.LongestJPStretchMin > 0 {
+		stretch = &n.LongestJPStretchMin
+	}
+	var switches *int
+	if n.EnglishSwitches >= 0 {
+		switches = &n.EnglishSwitches
+	}
+	_, err = t.Exec(ctx, `UPDATE sessions SET summary = $2, next_plan = $3, good_sentences = $4::jsonb,
+		longest_jp_stretch_min = $5, english_switches = $6 WHERE id = $1`,
+		id, nullStr(n.Summary), nullStr(n.NextPlan), string(good), stretch, switches)
+	return wrap("session notes", err)
+}
+
+func (t tx) LastFinishedSession(ctx context.Context, userID, except uuid.UUID) (store.Session, store.SessionNotes, error) {
+	var n store.SessionNotes
+	var good string
+	var stretch *float64
+	var switches *int
+	row := t.QueryRow(ctx, `SELECT `+sessionColumns+`, coalesce(summary, ''), coalesce(next_plan, ''), good_sentences::text,
+			longest_jp_stretch_min::float8, english_switches
+		FROM sessions s WHERE user_id = $1 AND id <> $2 AND status <> 'open' AND `+meaningfulCondition+`
+		ORDER BY ended_at DESC LIMIT 1`, userID, except)
+	var s store.Session
+	var ended *time.Time
+	var day string
+	err := row.Scan(&s.ID, &s.UserID, &s.Status, &s.Mode, &s.StartedAt, &s.LastActivityAt, &ended, &day, &s.Minutes,
+		&n.Summary, &n.NextPlan, &good, &stretch, &switches)
+	if err != nil {
+		return store.Session{}, store.SessionNotes{}, wrap("last session", err)
+	}
+	if s.LocalDate, err = domain.ParseDate(day); err != nil {
+		return store.Session{}, store.SessionNotes{}, fmt.Errorf("session date: %w", err)
+	}
+	s.StartedAt, s.LastActivityAt, s.EndedAt = s.StartedAt.UTC(), s.LastActivityAt.UTC(), fromNull(ended)
+	if err := json.Unmarshal([]byte(good), &n.GoodSentences); err != nil {
+		return store.Session{}, store.SessionNotes{}, fmt.Errorf("good sentences: %w", err)
+	}
+	n.EnglishSwitches = -1
+	if switches != nil {
+		n.EnglishSwitches = *switches
+	}
+	if stretch != nil {
+		n.LongestJPStretchMin = *stretch
+	}
+	return s, n, nil
+}
+
+func (t tx) DueCards(ctx context.Context, userID uuid.UUID, before time.Time, limit int) ([]store.WordCard, int, error) {
+	var total int
+	err := t.QueryRow(ctx, `SELECT count(*) FROM cards WHERE user_id = $1 AND NOT suspended AND due < $2`, userID, before).Scan(&total)
+	if err != nil {
+		return nil, 0, wrap("count due", err)
+	}
+	rows, err := t.Query(ctx, `SELECT `+wordColumns+`, `+cardColumns+`
+		FROM cards c JOIN words w ON w.id = c.word_id
+		WHERE c.user_id = $1 AND NOT c.suspended AND c.due < $2 ORDER BY c.due, c.id LIMIT $3`, userID, before, max(limit, 0))
+	if err != nil {
+		return nil, 0, wrap("due cards", err)
+	}
+	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (store.WordCard, error) {
+		var wc store.WordCard
+		var last *time.Time
+		w, err := scanWord(r, cardDest(&wc.Card, &last)...)
+		wc.Word, wc.Card.Due, wc.Card.LastReview = w, wc.Card.Due.UTC(), fromNull(last)
+		return wc, err
+	})
+	return out, total, wrap("due cards", err)
+}
+
+func (t tx) Stats(ctx context.Context, userID uuid.UUID, matureStability float64, since time.Time) (store.Stats, error) {
+	var s store.Stats
+	err := t.QueryRow(ctx, `SELECT
+			(SELECT count(*) FROM words WHERE user_id = $1),
+			(SELECT count(*) FROM cards WHERE user_id = $1 AND state = 2 AND stability >= $2),
+			(SELECT count(*) FROM sessions s WHERE user_id = $1 AND status <> 'open' AND `+meaningfulCondition+`),
+			(SELECT coalesce(sum(minutes), 0) FROM sessions WHERE user_id = $1 AND status <> 'open' AND started_at >= $3)`,
+		userID, matureStability, since).Scan(&s.Words, &s.MatureWords, &s.Sessions, &s.MinutesSince)
+	return s, wrap("stats", err)
 }
