@@ -108,7 +108,7 @@ Carried over from the M0 reviews:
 - [x] T1.1 Clock, errors, logging details: security findings fixed; QA predictions run as mutants (INC-0007)
 - [x] T1.2 Database: one contract suite for both stores; migrations locked; 26 mutants, 2 survivors fixed (DEC-0032, INC-0008)
 - [ ] T1.3 Tokens and users
-- [ ] T1.4 Time and normalisation
+- [x] T1.4 Time and normalisation: QA found 6 bugs, all fixed with its tests; fuzzed; 100% coverage (DEC-0033). Done before T1.3, which depends on neither
 - [ ] T1.5 SRS core
 - [ ] T1.6 Sessions and streaks
 - [ ] T1.7 Words and reviews
