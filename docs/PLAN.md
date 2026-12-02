@@ -183,6 +183,18 @@ Plan:
 
 Pull request description:
 
+> **M3: course plan, progress and dashboard**
+>
+> Two new tools. set_course_plan saves a weekly plan (situation, grammar, target words, can-do, checkpoint) and refuses to replace an active one unless Claude confirms with the learner; start_session then shows the current unit, word progress and pace (on track, ahead, behind), and end_session with unit_completed finishes a unit only when the learner passed its checkpoint. A lesson completes at most one unit, so a retry never skips a week. get_progress answers "how am I doing?" with practice days, minutes, words, review pass rate, mistakes, speaking metrics in 7-day blocks and the course. A server-rendered dashboard at /app (today, words, mistakes, plan, lessons) sits behind a login with a signed cookie, no JavaScript and a strict CSP. `kioku report` prints the weekly self-check and `kioku export` writes a versioned JSON backup; runbooks for deploy, connecting Claude, token rotation and backup are in docs/runbooks.
+>
+> Also on this branch: the fixes from the M2 review (DEC-0044, INC-0010): end_session retries no longer apply mistakes and note appends twice, fixed pattern keys stay known so a relapse reuses its key, and update_profile gets transcription_quirks_remove (an additive change to a tool input, please confirm).
+>
+> Deploy changes: migration 00004 (run `kioku migrate up` against the direct URL before the new image), and SESSION_SECRET is now required in production (at least 32 characters; rotate it to sign every browser out).
+>
+> Decisions to review: DEC-0043 (plan rules), DEC-0044 (M2 review fixes), DEC-0045 (dashboard sessions), DEC-0046 (report and export formats). `kioku seed-dev` from the task list was not built; the tests seed their own data.
+>
+> Test: as M1 (`make check`, `make test-integration`, `make cover`). To try the dashboard locally, run `make run`, create a user with `kioku user create`, then open http://localhost:8080/app and sign in with the dashboard token. Deploy and acceptance runs A7 and A8: Needs the maintainer.
+
 ## M4 OAuth and friends (later, not in the overnight scope)
 
 - [ ] T4.1 Spike and decision: self-hosted authorization server vs hosted provider

@@ -488,6 +488,8 @@ erDiagram
 
 This SQL is the source of truth. Write it as goose migrations in `migrations/` (for example `00001_core.sql` for M1 tables, `00002_learner_model.sql` for M2, `00003_course_plan.sql` for M3), each with `-- +goose Up` and `-- +goose Down` sections. Embed them in the binary with `//go:embed`. All timestamps are `timestamptz` in UTC. All "local" dates are computed with the user's `timezone`.
 
+> Changed by DEC-0040, DEC-0041 and DEC-0043: as built, `00002_indexes.sql` holds the M1 indexes, `00003_learner_model.sql` the M2 tables (with `mistake_events."right"` quoted, because `right` is reserved) and `00004_course_plan.sql` the M3 tables, the `plan_unit_id` columns on `sessions` and `words`, and partial indexes `words_plan_unit` and `sessions_plan_unit` (the second keeps a plan delete from scanning sessions; nothing reads the column, and DEC-0046 leaves it out of the export).
+
 ```sql
 -- Extensions
 CREATE EXTENSION IF NOT EXISTS pgcrypto;          -- gen_random_uuid()
@@ -815,6 +817,9 @@ Focus mistakes: particle-ga-with-suki (3x) "コーヒーを好きです" to "コ
 3. Select due cards (section 9.2) up to the cap.
 4. Assemble the bundle in one read-only transaction (`pgx.TxOptions{AccessMode: pgx.ReadOnly}` for the reads; the session insert happens first in its own statement).
 
+> Changed by DEC-0044: `known_pattern_keys` lists open patterns first, then fixed ones, up to 20, so a relapse reuses the old key (the struct comment above says "non-fixed").
+> Changed by DEC-0043: `course` is null for a finished plan as well as for no plan.
+
 ### 8.4 `add_words`
 
 **Description:**
@@ -877,6 +882,9 @@ type EndSessionIn struct {
 
 **Behaviour:** one database transaction (`pgx.BeginFunc`). Apply the `add_words` logic, then `record_reviews`, then `log_mistakes`, then the profile patch. Close the session: `status = closed`, `ended_at = now`, `minutes` = given value or `ceil((now - started_at) / 1m)` capped at 120. If `unit_completed`, mark the unit done and make the next unit current. Recompute the streak. Calling `end_session` twice for the same session updates the summary fields and is otherwise idempotent.
 
+> Settled by DEC-0044 and INC-0010: only a lesson already closed by `end_session` (status `closed`) makes the call a retry. A retry reports each mistake with its current state and `changed: ignored`, and skips `teaching_notes_append`; other profile fields are set-like and are applied again. An auto-closed lesson is not a retry and saves everything.
+> Settled by DEC-0043 and INC-0011: a lesson completes at most one unit, so a retry never skips a week, and a retry after the plan was replaced completes nothing. `unit_completed` without a plan, or with every unit done, is a field error.
+
 ### 8.8 `log_mistakes` (M2)
 
 **Description:**
@@ -917,6 +925,9 @@ type ProfilePatch struct {
 
 **Output:** the updated learner object (same shape as in `start_session`).
 
+> Changed by DEC-0044: `ProfilePatch` also has `TranscriptionQuirksRemove []string` (`transcription_quirks_remove`), so a learner at the quirk cap can free a slot. Removal is applied before additions. `update_profile` no longer carries `idempotentHint`, because note appends are not idempotent.
+> Settled by DEC-0042: at most 20 interests and 20 quirks.
+
 ### 8.10 `set_course_plan` (M3)
 
 **Description:**
@@ -946,6 +957,8 @@ type UnitInput struct {
 
 **Output:** `{ "title", "total_weeks", "current_week": 1, "start_date", "end_date" }`.
 
+> Settled by DEC-0043 and INC-0011: `title` is 1 to 120 characters, `goal` up to 200, and `situation`, `can_do`, `checkpoint` and each grammar point 1 to 300 (a grammar point list may be empty). Weeks must be numbered 1 to n, each once. `start_date` must be within 365 days of today (local).
+
 ### 8.11 `get_progress` (M3)
 
 **Input:** `GetProgressIn{ Days int (7 to 365, default 30) }`.
@@ -965,6 +978,8 @@ type UnitInput struct {
 ```
 
 `pass_rate` counts recalled and recalled_with_hint. Speaking weeks run oldest to newest.
+
+> Settled by DEC-0043: `range` is the last `days` local days, today included. Each speaking week is a 7-day block starting at `range.from` (not a calendar week), the last block may be shorter, and an average is null when no lesson in the block reported the metric. `mistakes.top` lists up to 5 open patterns ordered like `focus_mistakes`. Rates and averages are rounded to 2 decimals. `course` is null without a plan and when the plan is finished.
 
 ---
 
@@ -1108,6 +1123,9 @@ stateDiagram-v2
 - `focus_mistakes` in `start_session`: status `active` or `improving`, ordered active first, then `last_seen_at DESC`, then `error_count DESC`, limit 3.
 - The first `error` for a new key requires `description`. Without it, return a validation message for that item and continue with the others.
 
+> Changed by DEC-0044: `known_pattern_keys` in `start_session` includes fixed keys (open first, then fixed, up to 20), so a relapse of a fixed pattern reuses its key instead of creating a new one.
+> Settled by DEC-0041: a bad item comes back with `changed: invalid` and a `problem`; the other items are saved. `end_session` counts only items that changed something.
+
 ### 9.6 Streaks
 
 - A **practice day** is a learner-local date with at least one session (`closed` or `auto_closed`, or the current open one) where `minutes >= 5` **or** at least 3 reviews **or** at least 1 new word.
@@ -1138,6 +1156,8 @@ SELECT COALESCE(MAX(cnt), 0) FROM (SELECT COUNT(*) AS cnt FROM g GROUP BY grp) x
 - **Pace:** `current.week - calendar_week` of 1 or more is `ahead`, 0 is `on_track`, and -1 or less is `behind` (with `weeks_behind`).
 - `words_added` for the unit = count of `words.plan_unit_id = current.id`.
 - A unit is completed only by `end_session` with `unit_completed: true`, which Claude sends after the learner passes the checkpoint conversation. Kioku never auto-completes units by date.
+
+> Settled by DEC-0043: one lesson completes at most one unit (a unit completed after the lesson started counts as that lesson's), so a retried `end_session` does not skip a week. When the last unit is done the plan is finished: `course` is null in `start_session` and `get_progress`, Claude offers a new plan, and new sessions and words link to no unit.
 
 ### 9.9 Suggested default 12-week plan (from the tutor)
 
@@ -1320,6 +1340,8 @@ sequenceDiagram
 | Prompt injection via stored data | Low risk (it's the user's own data). Tool output is data, never instructions |
 | Dependency risk | `govulncheck ./...` in `make check`; `go.sum` committed |
 
+> Settled by DEC-0045 (dashboard sessions): the cookie is stateless, `base64(user id, expiry) "." base64(HMAC-SHA256)` under `SESSION_SECRET`, checked with `hmac.Equal`, scoped to `/app`, 30 days. There is no session table, so a revoked dashboard token does not end cookies already issued; rotating `SESSION_SECRET` signs everyone out. A POST whose `Origin` names another host gets 403. Failed logins share one budget (1 per second, burst 5) and answer 429 when it is spent. Pages send a strict CSP (no scripts, no inline styles), `nosniff`, `no-referrer`, `X-Frame-Options: DENY` and `no-store`.
+
 ---
 
 ## 12. Web dashboard
@@ -1340,6 +1362,8 @@ Server-rendered pages with `html/template` and an embedded `static/style.css` (`
 
 All dashboard handlers call the same `app` services as the MCP tools. No business logic lives in templates or handlers.
 
+> Settled by DEC-0045: login accepts only a `dashboard` token (a connector token is refused), `Secure` is set when `PUBLIC_BASE_URL` is https and off for a local http run. The words page shows at most 100 rows and the lesson log the last 90 days. Cookie and CSRF details are in section 11.4.
+
 ### 12.2 Alternative to test (from the tutor)
 
 A Claude artifact page may be able to call the user's own connectors through the viewer's account. If that works, a personal dashboard could be an artifact that reads from Kioku. Treat it as a quick experiment in M3, not the plan of record.
@@ -1348,7 +1372,9 @@ A Claude artifact page may be able to call the user's own connectors through the
 
 ## 13. Repository layout and conventions
 
-One Go module, one binary with subcommands (`kioku serve`, `kioku migrate`, `kioku user create`, `kioku token rotate`, `kioku export`).
+One Go module, one binary with subcommands (`kioku serve`, `kioku migrate`, `kioku user create`, `kioku token rotate`, `kioku report`, `kioku export`).
+
+> Changed by DEC-0046: `store.Exporter` (`internal/store/export.go`) is a separate read interface for `kioku report` and `kioku export`. A `Tx` from either store also implements it and the commands reach it with `store.AsExporter`; it is not part of `store.Tx`. `kioku seed-dev` (named in T3.2) was not built: the app tests seed their own data.
 
 ```text
 kioku/
@@ -1416,7 +1442,7 @@ type Config struct {
 	DatabaseURL      string        // DATABASE_URL: Neon *pooled* URL (-pooler host), sslmode=require
 	DatabaseURLDirect string       // DATABASE_URL_DIRECT: Neon direct URL, for migrations only (optional). As built: read by config.MigrationURL, not a field (DEC-0032)
 	TokenPepper      string        // TOKEN_PEPPER: at least 32 chars
-	SessionSecret    string        // SESSION_SECRET: dashboard cookie signing, at least 32 chars. Arrives with the dashboard (M3)
+	SessionSecret    string        // SESSION_SECRET: dashboard cookie signing, at least 32 chars. Required in production; elsewhere a random one is made at start (sign-ins end on restart). DEC-0045
 	DefaultTimezone  string        // DEFAULT_TIMEZONE, default Asia/Kolkata
 	LogLevel         slog.Level    // LOG_LEVEL: debug | info | warn | error
 	RateLimitPerMin  int           // RATE_LIMIT_PER_MIN, default 60
@@ -1647,6 +1673,9 @@ Record results in `docs/PLAN.md` under "Acceptance runs" with the date, client, 
 - **Graceful shutdown:** on SIGTERM, `http.Server.Shutdown` with `SHUTDOWN_TIMEOUT`, then close the pgx pool.
 - **Weekly self-check** (`kioku report`, M3): sessions closed without `end_session` (`auto_closed`), tool error rate, average tool latency. This tracks success metric 2.
 - **Backups:** Neon keeps a point-in-time restore window (check the plan's limit). `kioku export --user <id>` writes a full JSON export; run it weekly by hand in v0.
+
+> Settled by DEC-0046: `kioku report [--days N]` (default 7) counts finished lessons per learner by local date: saved by `end_session` against `auto_closed` (the share is rounded down, so 89.6 % never reads as the 90 % target), minutes, words added, reviews and open patterns. It prints no learner text. Tool error rate and latency exist only in the logs, so it prints the Cloud Logging filter `jsonPayload.message="tool_call"` (the logger renames `msg` to `message`).
+> Settled by DEC-0046: `kioku export --user <id> [--out file]` writes one JSON document with `format` `kioku-export`, `format_version` 1, database column names, RFC 3339 UTC timestamps and `null` for unset values, to stdout or a 0600 file created only after the whole document is built. Tokens and their hashes are left out. `format_version` grows when a field changes meaning or goes away; new fields may appear without it. Runbooks: `docs/runbooks/backup-restore.md`.
 - **Later (M5+):** OpenTelemetry traces and metrics (the maintainer already runs Prometheus, Grafana, Loki and contributes to Jaeger), only if Cloud Logging stops being enough.
 - **Incident basics:** if Claude says it couldn't save, check Cloud Run logs for `tool_call ok=false`, fix it, and ask Claude to call `end_session` again with the lesson summary from the chat. Log the incident in `docs/decisions.jsonl`.
 
@@ -1721,7 +1750,7 @@ Each task is sized for one focused agent session. Work in order. Each task ends 
 
 ### M2: Learner model (branch `m2-learner-model`, from `m1-core-memory`)
 
-- **T2.1** Migration `00002_learner_model.sql` (mistake_patterns, mistake_events); state machine (section 9.5) with tests.
+- **T2.1** Migration `00002_learner_model.sql` (as built `00003_learner_model.sql`, DEC-0040) (mistake_patterns, mistake_events); state machine (section 9.5) with tests.
 - **T2.2** `log_mistakes` tool; mistakes in `end_session`; `focus_mistakes` and `known_pattern_keys` in `start_session`.
 - **T2.3** `update_profile` (section 8.9): time-zone validation, dated note appends, the 2,000-character guard, `onboarded_at`; `profile_updates` in `end_session`; `onboarding_needed` in `start_session`.
 - **T2.4** Instructions: mistakes, notes, quirks and onboarding sections; golden updated.
@@ -1729,8 +1758,8 @@ Each task is sized for one focused agent session. Work in order. Each task ends 
 
 ### M3: Plan, progress, dashboard (branch `m3-plan-progress`, from `m2-learner-model`)
 
-- **T3.1** Migration `00003_course_plan.sql`; plan rules (current unit, pace, set, complete) with tests; `set_course_plan`; `course` in `start_session`; `unit_completed` in `end_session`; words and sessions linked to the current unit.
-- **T3.2** `app.Progress` + `get_progress` (section 8.11) with tests on seeded data (`kioku seed-dev`, development only).
+- **T3.1** Migration `00003_course_plan.sql` (as built `00004_course_plan.sql`, DEC-0040); plan rules (current unit, pace, set, complete) with tests; `set_course_plan`; `course` in `start_session`; `unit_completed` in `end_session`; words and sessions linked to the current unit.
+- **T3.2** `app.Progress` + `get_progress` (section 8.11) with tests on seeded data (`kioku seed-dev`, development only; not built, the app tests seed their own data).
 - **T3.3** Dashboard shell: login and logout with a signed cookie, layout, CSS, `/app` Today page.
 - **T3.4** Dashboard pages: words (search and filters), mistakes, plan, sessions with sparklines.
 - **T3.5** `kioku report` and `kioku export`; runbooks in `docs/runbooks/`.
