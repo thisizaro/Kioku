@@ -176,6 +176,46 @@
             "integer"
           ]
         },
+        "mistakes": {
+          "description": "recurring error patterns and correct uses, up to 20",
+          "items": {
+            "properties": {
+              "category": {
+                "description": "particle, conjugation, word_choice, register, word_order, pronunciation or other",
+                "type": "string"
+              },
+              "description": {
+                "description": "required the first time a pattern is logged (up to 200 chars)",
+                "type": "string"
+              },
+              "kind": {
+                "description": "error (default) or correct_use",
+                "type": "string"
+              },
+              "pattern_key": {
+                "description": "stable kebab-case key; reuse keys from start_session known_pattern_keys when the same pattern recurs",
+                "type": "string"
+              },
+              "right": {
+                "description": "the correction (up to 200 chars)",
+                "type": "string"
+              },
+              "wrong": {
+                "description": "the learner's actual words (up to 200 chars)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "pattern_key",
+              "category"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
         "mode": {
           "description": "text, voice or mixed",
           "type": "string"
@@ -288,10 +328,49 @@
         "due_tomorrow": {
           "type": "integer"
         },
+        "mistakes": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "changed": {
+                "type": "string"
+              },
+              "correct_streak": {
+                "type": "integer"
+              },
+              "errors": {
+                "type": "integer"
+              },
+              "pattern_key": {
+                "type": "string"
+              },
+              "problem": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "pattern_key",
+              "errors",
+              "correct_streak",
+              "changed"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
         "saved": {
           "additionalProperties": false,
           "properties": {
             "duplicates": {
+              "type": "integer"
+            },
+            "mistakes": {
               "type": "integer"
             },
             "reviews": {
@@ -308,7 +387,8 @@
             "words_added",
             "words_known",
             "reviews",
-            "duplicates"
+            "duplicates",
+            "mistakes"
           ],
           "type": "object"
         },
@@ -365,6 +445,7 @@
         "session_id",
         "saved",
         "unknown",
+        "mistakes",
         "session",
         "streak",
         "due_tomorrow"
@@ -372,6 +453,118 @@
       "type": "object"
     },
     "title": "Save and finish the lesson"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Record recurring error PATTERNS (not one-off slips), and correct uses of patterns you're tracking. Do NOT log speech-recognition errors, words the learner simply hasn't learned yet (use add_words), or single typos. Reuse existing pattern keys from start_session known_pattern_keys. Three correct uses in a row mark a pattern fixed.",
+    "inputSchema": {
+      "properties": {
+        "items": {
+          "description": "1 to 20 observations",
+          "items": {
+            "properties": {
+              "category": {
+                "description": "particle, conjugation, word_choice, register, word_order, pronunciation or other",
+                "type": "string"
+              },
+              "description": {
+                "description": "required the first time a pattern is logged (up to 200 chars)",
+                "type": "string"
+              },
+              "kind": {
+                "description": "error (default) or correct_use",
+                "type": "string"
+              },
+              "pattern_key": {
+                "description": "stable kebab-case key; reuse keys from start_session known_pattern_keys when the same pattern recurs",
+                "type": "string"
+              },
+              "right": {
+                "description": "the correction (up to 200 chars)",
+                "type": "string"
+              },
+              "wrong": {
+                "description": "the learner's actual words (up to 200 chars)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "pattern_key",
+              "category"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "session_id": {
+          "description": "the session_id returned by start_session",
+          "type": "string"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    },
+    "name": "log_mistakes",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "patterns": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "changed": {
+                "type": "string"
+              },
+              "correct_streak": {
+                "type": "integer"
+              },
+              "errors": {
+                "type": "integer"
+              },
+              "pattern_key": {
+                "type": "string"
+              },
+              "problem": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "pattern_key",
+              "errors",
+              "correct_streak",
+              "changed"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "session_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "session_id",
+        "patterns"
+      ],
+      "type": "object"
+    },
+    "title": "Record recurring mistakes"
   },
   {
     "annotations": {
@@ -631,6 +824,55 @@
     "outputSchema": {
       "additionalProperties": false,
       "properties": {
+        "focus_mistakes": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "category": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              },
+              "errors": {
+                "type": "integer"
+              },
+              "example_right": {
+                "type": "string"
+              },
+              "example_wrong": {
+                "type": "string"
+              },
+              "pattern_key": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "pattern_key",
+              "category",
+              "description",
+              "errors",
+              "status"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "known_pattern_keys": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
         "last_session": {
           "additionalProperties": false,
           "properties": {
@@ -879,6 +1121,8 @@
         "streak",
         "last_session",
         "reviews",
+        "focus_mistakes",
+        "known_pattern_keys",
         "stats"
       ],
       "type": "object"

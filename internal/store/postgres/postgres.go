@@ -629,3 +629,75 @@ func (t tx) Stats(ctx context.Context, userID uuid.UUID, matureStability float64
 		userID, matureStability, since).Scan(&s.Words, &s.MatureWords, &s.Sessions, &s.MinutesSince)
 	return s, wrap("stats", err)
 }
+
+const mistakeColumns = `id, user_id, pattern_key, category, description, coalesce(example_wrong, ''), coalesce(example_right, ''),
+	error_count, correct_streak, relapses, status, first_seen_at, last_seen_at`
+
+func scanMistake(row scanner) (store.MistakePattern, error) {
+	var p store.MistakePattern
+	err := row.Scan(&p.ID, &p.UserID, &p.Key, &p.Category, &p.Description, &p.ExampleWrong, &p.ExampleRight,
+		&p.Errors, &p.Streak, &p.Relapses, &p.Status, &p.FirstSeenAt, &p.LastSeenAt)
+	p.FirstSeenAt, p.LastSeenAt = p.FirstSeenAt.UTC(), p.LastSeenAt.UTC()
+	return p, err
+}
+
+func (t tx) MistakePattern(ctx context.Context, userID uuid.UUID, key string) (store.MistakePattern, error) {
+	p, err := scanMistake(t.QueryRow(ctx, `SELECT `+mistakeColumns+` FROM mistake_patterns
+		WHERE user_id = $1 AND pattern_key = $2 FOR UPDATE`, userID, key))
+	if err != nil {
+		return store.MistakePattern{}, wrap("find mistake", err)
+	}
+	return p, nil
+}
+
+func (t tx) SaveMistakePattern(ctx context.Context, p store.MistakePattern) error {
+	if store.HasNUL(p.Key, p.Category, p.Description, p.ExampleWrong, p.ExampleRight) {
+		return store.ErrInvalidText
+	}
+	_, err := t.Exec(ctx, `INSERT INTO mistake_patterns (id, user_id, pattern_key, category, description, example_wrong,
+			example_right, error_count, correct_streak, relapses, status, first_seen_at, last_seen_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+		ON CONFLICT (id) DO UPDATE SET category = EXCLUDED.category, description = EXCLUDED.description,
+			example_wrong = EXCLUDED.example_wrong, example_right = EXCLUDED.example_right, error_count = EXCLUDED.error_count,
+			correct_streak = EXCLUDED.correct_streak, relapses = EXCLUDED.relapses, status = EXCLUDED.status,
+			last_seen_at = EXCLUDED.last_seen_at
+		WHERE mistake_patterns.user_id = EXCLUDED.user_id`,
+		p.ID, p.UserID, p.Key, p.Category, p.Description, nullStr(p.ExampleWrong), nullStr(p.ExampleRight),
+		p.Errors, p.Streak, p.Relapses, p.Status, p.FirstSeenAt, p.LastSeenAt)
+	return wrap("save mistake", err)
+}
+
+func (t tx) CreateMistakeEvent(ctx context.Context, e store.MistakeEvent) error {
+	if store.HasNUL(e.Wrong, e.Right) {
+		return store.ErrInvalidText
+	}
+	_, err := t.Exec(ctx, `INSERT INTO mistake_events (id, pattern_id, session_id, kind, wrong, "right", created_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+		e.ID, e.PatternID, nullUUID(e.SessionID), e.Kind, nullStr(e.Wrong), nullStr(e.Right), e.CreatedAt)
+	return wrap("record mistake", err)
+}
+
+func (t tx) FocusMistakes(ctx context.Context, userID uuid.UUID, limit int) ([]store.MistakePattern, error) {
+	rows, err := t.Query(ctx, `SELECT `+mistakeColumns+` FROM mistake_patterns
+		WHERE user_id = $1 AND status <> 'fixed'
+		ORDER BY (status = 'active') DESC, last_seen_at DESC, error_count DESC, pattern_key COLLATE "C"
+		LIMIT $2`, userID, max(limit, 0))
+	if err != nil {
+		return nil, wrap("focus mistakes", err)
+	}
+	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (store.MistakePattern, error) { return scanMistake(r) })
+	return out, wrap("focus mistakes", err)
+}
+
+func (t tx) PatternKeys(ctx context.Context, userID uuid.UUID, limit int) ([]string, error) {
+	rows, err := t.Query(ctx, `SELECT pattern_key FROM mistake_patterns WHERE user_id = $1 AND status <> 'fixed'
+		ORDER BY last_seen_at DESC, pattern_key COLLATE "C" LIMIT $2`, userID, max(limit, 0))
+	if err != nil {
+		return nil, wrap("pattern keys", err)
+	}
+	out, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if out == nil {
+		out = []string{}
+	}
+	return out, wrap("pattern keys", err)
+}

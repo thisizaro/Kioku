@@ -1,0 +1,138 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/google/uuid"
+
+	"github.com/thisizaro/kioku/internal/domain"
+	"github.com/thisizaro/kioku/internal/store"
+)
+
+// MistakeInput is one observation of a recurring error, or a correct use of one.
+type MistakeInput struct {
+	PatternKey, Category, Kind string // Kind: error (default) or correct_use
+	Description, Wrong, Right  string
+}
+
+// MistakeResult is the pattern after one observation. Problem explains an item that was not
+// saved; the other items are saved anyway (ARCHITECTURE 9.5).
+type MistakeResult struct {
+	PatternKey string
+	Status     string
+	Errors     int
+	Streak     int
+	Changed    string // new, updated, fixed, relapsed, ignored or invalid
+	Problem    string
+}
+
+// Logged is the result of LogMistakes.
+type Logged struct {
+	SessionID uuid.UUID
+	Results   []MistakeResult
+}
+
+// FocusMistake is a pattern to work on in this lesson.
+type FocusMistake struct {
+	Key, Category, Description, ExampleWrong, ExampleRight, Status string
+	Errors                                                         int
+}
+
+const (
+	focusLimit   = 3
+	patternLimit = 20
+)
+
+// LogMistakes records observations of recurring errors in the current lesson.
+func (l *Lessons) LogMistakes(ctx context.Context, userID uuid.UUID, sessionID string, items []MistakeInput) (Logged, error) {
+	var out Logged
+	err := l.DB.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		user, err := tx.LockUser(ctx, userID)
+		if err != nil {
+			return err
+		}
+		ses, err := l.Sessions.Resolve(ctx, tx, user, sessionID, ForWrite)
+		if err != nil {
+			return err
+		}
+		out.SessionID = ses.ID
+		out.Results, err = l.logIn(ctx, tx, user, ses, items)
+		return err
+	})
+	if err != nil {
+		return Logged{}, fmt.Errorf("log mistakes: %w", err)
+	}
+	return out, nil
+}
+
+func (l *Lessons) logIn(ctx context.Context, tx store.Tx, user store.User, ses store.Session, items []MistakeInput) ([]MistakeResult, error) {
+	now := l.Clock.Now()
+	out := make([]MistakeResult, 0, len(items))
+	for i, in := range items {
+		if store.HasNUL(in.PatternKey, in.Category, in.Description, in.Wrong, in.Right) {
+			return nil, &domain.KiokuError{Field: fmt.Sprintf("mistakes[%d]", i), Message: "contains a NUL character"}
+		}
+		kind := in.Kind
+		if kind == "" {
+			kind = "error"
+		}
+		p, err := tx.MistakePattern(ctx, user.ID, in.PatternKey)
+		exists := err == nil
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return nil, err
+		}
+		if !exists && kind == "error" && in.Description == "" {
+			out = append(out, MistakeResult{PatternKey: in.PatternKey, Changed: "invalid",
+				Problem: "description is required the first time a pattern is logged"})
+			continue
+		}
+		state := domain.Mistake{Status: p.Status, Errors: p.Errors, Streak: p.Streak, Relapses: p.Relapses}
+		changed := state.Apply(kind, exists)
+		if changed == "ignored" {
+			out = append(out, MistakeResult{PatternKey: in.PatternKey, Changed: changed})
+			continue
+		}
+		if !exists {
+			p = store.MistakePattern{ID: uuid.New(), UserID: user.ID, Key: in.PatternKey, FirstSeenAt: now}
+		}
+		p.Category = in.Category
+		if in.Description != "" {
+			p.Description = in.Description
+		}
+		if kind == "error" { // the examples follow the latest error
+			if in.Wrong != "" {
+				p.ExampleWrong = in.Wrong
+			}
+			if in.Right != "" {
+				p.ExampleRight = in.Right
+			}
+		}
+		p.Status, p.Errors, p.Streak, p.Relapses, p.LastSeenAt = state.Status, state.Errors, state.Streak, state.Relapses, now
+		if err := tx.SaveMistakePattern(ctx, p); err != nil {
+			return nil, err
+		}
+		if err := tx.CreateMistakeEvent(ctx, store.MistakeEvent{ID: uuid.New(), PatternID: p.ID, SessionID: ses.ID,
+			Kind: kind, Wrong: in.Wrong, Right: in.Right, CreatedAt: now}); err != nil {
+			return nil, err
+		}
+		out = append(out, MistakeResult{PatternKey: p.Key, Status: p.Status, Errors: p.Errors, Streak: p.Streak, Changed: changed})
+	}
+	return out, nil
+}
+
+// focus reads the patterns to work on and the keys Claude should reuse.
+func focus(ctx context.Context, tx store.Tx, userID uuid.UUID) ([]FocusMistake, []string, error) {
+	pats, err := tx.FocusMistakes(ctx, userID, focusLimit)
+	if err != nil {
+		return nil, nil, err
+	}
+	out := []FocusMistake{}
+	for _, p := range pats {
+		out = append(out, FocusMistake{Key: p.Key, Category: p.Category, Description: p.Description,
+			ExampleWrong: p.ExampleWrong, ExampleRight: p.ExampleRight, Status: p.Status, Errors: p.Errors})
+	}
+	keys, err := tx.PatternKeys(ctx, userID, patternLimit)
+	return out, keys, err
+}

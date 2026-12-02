@@ -7,6 +7,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"regexp"
+
 	"github.com/google/uuid"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -41,6 +43,22 @@ type ReviewIn struct {
 	Note   string `json:"note,omitempty" jsonschema:"optional, up to 200 chars"`
 }
 
+// MistakeIn is one observation of a recurring error pattern.
+type MistakeIn struct {
+	PatternKey  string `json:"pattern_key" jsonschema:"stable kebab-case key; reuse keys from start_session known_pattern_keys when the same pattern recurs"`
+	Category    string `json:"category" jsonschema:"particle, conjugation, word_choice, register, word_order, pronunciation or other"`
+	Kind        string `json:"kind,omitempty" jsonschema:"error (default) or correct_use"`
+	Description string `json:"description,omitempty" jsonschema:"required the first time a pattern is logged (up to 200 chars)"`
+	Wrong       string `json:"wrong,omitempty" jsonschema:"the learner's actual words (up to 200 chars)"`
+	Right       string `json:"right,omitempty" jsonschema:"the correction (up to 200 chars)"`
+}
+
+// LogMistakesIn is log_mistakes' input.
+type LogMistakesIn struct {
+	SessionRef
+	Items []MistakeIn `json:"items" jsonschema:"1 to 20 observations"`
+}
+
 // StartIn is start_session's input.
 type StartIn struct {
 	Mode       string `json:"mode,omitempty" jsonschema:"text (default) or voice"`
@@ -68,15 +86,16 @@ type SearchIn struct {
 // EndIn is end_session's input.
 type EndIn struct {
 	SessionRef
-	Summary                   string     `json:"summary" jsonschema:"2 to 4 sentences: what you did and how it went (up to 600 chars)"`
-	Minutes                   *int       `json:"minutes,omitempty" jsonschema:"1 to 240; omit to use wall-clock time"`
-	Mode                      string     `json:"mode,omitempty" jsonschema:"text, voice or mixed"`
-	NewWords                  []WordIn   `json:"new_words,omitempty" jsonschema:"words taught in this lesson, up to 30"`
-	Reviews                   []ReviewIn `json:"reviews,omitempty" jsonschema:"graded reviews, up to 30"`
-	NextPlan                  string     `json:"next_plan,omitempty" jsonschema:"what to do next lesson (up to 300 chars)"`
-	GoodSentences             []string   `json:"good_sentences,omitempty" jsonschema:"up to 5 sentences the learner said well, verbatim"`
-	LongestJapaneseStretchMin *float64   `json:"longest_japanese_stretch_min,omitempty" jsonschema:"longest stretch the learner stayed in Japanese, minutes, your estimate"`
-	EnglishSwitches           *int       `json:"english_switches,omitempty" jsonschema:"how many times the learner switched to English"`
+	Summary                   string      `json:"summary" jsonschema:"2 to 4 sentences: what you did and how it went (up to 600 chars)"`
+	Minutes                   *int        `json:"minutes,omitempty" jsonschema:"1 to 240; omit to use wall-clock time"`
+	Mode                      string      `json:"mode,omitempty" jsonschema:"text, voice or mixed"`
+	NewWords                  []WordIn    `json:"new_words,omitempty" jsonschema:"words taught in this lesson, up to 30"`
+	Reviews                   []ReviewIn  `json:"reviews,omitempty" jsonschema:"graded reviews, up to 30"`
+	Mistakes                  []MistakeIn `json:"mistakes,omitempty" jsonschema:"recurring error patterns and correct uses, up to 20"`
+	NextPlan                  string      `json:"next_plan,omitempty" jsonschema:"what to do next lesson (up to 300 chars)"`
+	GoodSentences             []string    `json:"good_sentences,omitempty" jsonschema:"up to 5 sentences the learner said well, verbatim"`
+	LongestJapaneseStretchMin *float64    `json:"longest_japanese_stretch_min,omitempty" jsonschema:"longest stretch the learner stayed in Japanese, minutes, your estimate"`
+	EnglishSwitches           *int        `json:"english_switches,omitempty" jsonschema:"how many times the learner switched to English"`
 }
 
 func bad(field, msg string) error { return &domain.KiokuError{Field: field, Message: msg} }
@@ -110,6 +129,40 @@ func firstErr(errs ...error) error {
 	}
 	return nil
 }
+
+var (
+	patternKey = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
+	categories = []string{"particle", "conjugation", "word_choice", "register", "word_order", "pronunciation", "other"}
+)
+
+func (m MistakeIn) check(at string) error {
+	if !patternKey.MatchString(m.PatternKey) {
+		return bad(at+".pattern_key", "must be kebab-case, such as particle-ni-vs-de")
+	}
+	if !slices.Contains(categories, m.Category) {
+		return bad(at+".category", "must be particle, conjugation, word_choice, register, word_order, pronunciation or other")
+	}
+	if !slices.Contains([]string{"", "error", "correct_use"}, m.Kind) {
+		return bad(at+".kind", "must be error or correct_use")
+	}
+	return firstErr(runes(at+".pattern_key", m.PatternKey, 1, 60), runes(at+".description", m.Description, 0, 200),
+		runes(at+".wrong", m.Wrong, 0, 200), runes(at+".right", m.Right, 0, 200))
+}
+
+func checkMistakes(field string, items []MistakeIn, lo int) error {
+	if err := count(field, len(items), lo, 20); err != nil {
+		return err
+	}
+	for i, m := range items {
+		if err := m.check(fmt.Sprintf("%s[%d]", field, i)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Validate implements input.
+func (in LogMistakesIn) Validate() error { return checkMistakes("items", in.Items, 1) }
 
 var partsOfSpeech = []string{"", "noun", "verb", "i_adj", "na_adj", "adverb", "expression", "particle", "counter", "other"}
 
@@ -215,7 +268,7 @@ func (in EndIn) Validate() error {
 	}
 	return firstErr(runes("summary", in.Summary, 1, 600), runes("next_plan", in.NextPlan, 0, 300),
 		checkMode("mode", in.Mode, "text", "voice", "mixed"),
-		checkWords("new_words", in.NewWords, 0), checkReviews("reviews", in.Reviews, 0))
+		checkWords("new_words", in.NewWords, 0), checkReviews("reviews", in.Reviews, 0), checkMistakes("mistakes", in.Mistakes, 0))
 }
 
 // ---- outputs (ARCHITECTURE 8.3 to 8.7); dates are learner-local YYYY-MM-DD ----
@@ -285,17 +338,30 @@ type StatsOut struct {
 	MinutesLast7d int `json:"minutes_last_7d"`
 }
 
-// StartOut is start_session's output. Course and mistakes arrive in M2 and M3.
+// FocusMistakeOut is a pattern to work on.
+type FocusMistakeOut struct {
+	PatternKey   string `json:"pattern_key"`
+	Category     string `json:"category"`
+	Description  string `json:"description"`
+	ExampleWrong string `json:"example_wrong,omitempty"`
+	ExampleRight string `json:"example_right,omitempty"`
+	Errors       int    `json:"errors"`
+	Status       string `json:"status"`
+}
+
+// StartOut is start_session's output. The course arrives in M3.
 type StartOut struct {
-	SessionID        string          `json:"session_id"`
-	Resumed          bool            `json:"resumed"`
-	OnboardingNeeded bool            `json:"onboarding_needed"`
-	Today            TodayOut        `json:"today"`
-	Learner          LearnerOut      `json:"learner"`
-	Streak           StreakOut       `json:"streak"`
-	LastSession      *LastSessionOut `json:"last_session"`
-	Reviews          ReviewsOut      `json:"reviews"`
-	Stats            StatsOut        `json:"stats"`
+	SessionID        string            `json:"session_id"`
+	Resumed          bool              `json:"resumed"`
+	OnboardingNeeded bool              `json:"onboarding_needed"`
+	Today            TodayOut          `json:"today"`
+	Learner          LearnerOut        `json:"learner"`
+	Streak           StreakOut         `json:"streak"`
+	LastSession      *LastSessionOut   `json:"last_session"`
+	Reviews          ReviewsOut        `json:"reviews"`
+	FocusMistakes    []FocusMistakeOut `json:"focus_mistakes"`
+	KnownPatternKeys []string          `json:"known_pattern_keys"`
+	Stats            StatsOut          `json:"stats"`
 }
 
 // AddedOut is a new word.
@@ -351,12 +417,29 @@ type SearchOut struct {
 	Results    []FoundOut `json:"results"`
 }
 
+// PatternOut is a mistake pattern after an observation.
+type PatternOut struct {
+	PatternKey    string `json:"pattern_key"`
+	Status        string `json:"status,omitempty"`
+	Errors        int    `json:"errors"`
+	CorrectStreak int    `json:"correct_streak"`
+	Changed       string `json:"changed"`
+	Problem       string `json:"problem,omitempty"`
+}
+
+// LogMistakesOut is log_mistakes' output.
+type LogMistakesOut struct {
+	SessionID string       `json:"session_id"`
+	Patterns  []PatternOut `json:"patterns"`
+}
+
 // SavedOut counts what end_session stored.
 type SavedOut struct {
 	WordsAdded int `json:"words_added"`
 	WordsKnown int `json:"words_known"`
 	Reviews    int `json:"reviews"`
 	Duplicates int `json:"duplicates"`
+	Mistakes   int `json:"mistakes"`
 }
 
 // EndSessionOut describes the closed lesson.
@@ -370,6 +453,7 @@ type EndOut struct {
 	SessionID   string        `json:"session_id"`
 	Saved       SavedOut      `json:"saved"`
 	Unknown     []string      `json:"unknown"`
+	Mistakes    []PatternOut  `json:"mistakes"`
 	Session     EndSessionOut `json:"session"`
 	Streak      StreakOut     `json:"streak"`
 	DueTomorrow int           `json:"due_tomorrow"`
@@ -411,6 +495,24 @@ func trimAll(s []string) []string {
 	out := make([]string, 0, len(s))
 	for _, x := range s {
 		out = append(out, trim(x))
+	}
+	return out
+}
+
+func toMistakes(in []MistakeIn) []app.MistakeInput {
+	out := make([]app.MistakeInput, 0, len(in))
+	for _, m := range in {
+		out = append(out, app.MistakeInput{PatternKey: m.PatternKey, Category: m.Category, Kind: m.Kind,
+			Description: trim(m.Description), Wrong: trim(m.Wrong), Right: trim(m.Right)})
+	}
+	return out
+}
+
+func patternsOut(rs []app.MistakeResult) []PatternOut {
+	out := []PatternOut{}
+	for _, r := range rs {
+		out = append(out, PatternOut{PatternKey: r.PatternKey, Status: r.Status, Errors: r.Errors,
+			CorrectStreak: r.Streak, Changed: r.Changed, Problem: r.Problem})
 	}
 	return out
 }
@@ -490,6 +592,26 @@ func addLessonTools(reg *registry, l *app.Lessons) {
 		return recordText(out), out, nil
 	})
 	addTool(reg, &mcp.Tool{
+		Name:  "log_mistakes",
+		Title: "Record recurring mistakes",
+		Description: "Record recurring error PATTERNS (not one-off slips), and correct uses of patterns you're tracking. " +
+			"Do NOT log speech-recognition errors, words the learner simply hasn't learned yet (use add_words), or single typos. " +
+			"Reuse existing pattern keys from start_session known_pattern_keys. Three correct uses in a row mark a pattern fixed.",
+		Annotations: &mcp.ToolAnnotations{DestructiveHint: nonDestructive(), OpenWorldHint: nonDestructive()},
+	}, func(ctx context.Context, in LogMistakesIn) (string, LogMistakesOut, error) {
+		id, err := user(ctx)
+		if err != nil {
+			return "", LogMistakesOut{}, err
+		}
+		got, err := l.LogMistakes(ctx, id, in.SessionID, toMistakes(in.Items))
+		if err != nil {
+			return "", LogMistakesOut{}, err
+		}
+		setSession(ctx, got.SessionID)
+		out := LogMistakesOut{SessionID: got.SessionID.String(), Patterns: patternsOut(got.Results)}
+		return mistakesText(out.Patterns), out, nil
+	})
+	addTool(reg, &mcp.Tool{
 		Name:        "search_words",
 		Title:       "Search learned words",
 		Description: "Check whether the learner already knows a word. Accepts Japanese (kanji or kana), romaji, or English.",
@@ -523,14 +645,15 @@ func addLessonTools(reg *registry, l *app.Lessons) {
 			return "", EndOut{}, err
 		}
 		e, err := l.End(ctx, id, app.EndInput{SessionID: in.SessionID, Summary: trim(in.Summary), Minutes: in.Minutes, Mode: in.Mode,
-			NewWords: toWords(in.NewWords), Reviews: toReviews(in.Reviews), NextPlan: trim(in.NextPlan), GoodSentences: trimAll(in.GoodSentences),
+			NewWords: toWords(in.NewWords), Reviews: toReviews(in.Reviews), Mistakes: toMistakes(in.Mistakes), NextPlan: trim(in.NextPlan), GoodSentences: trimAll(in.GoodSentences),
 			LongestJPStretchMin: in.LongestJapaneseStretchMin, EnglishSwitches: in.EnglishSwitches})
 		if err != nil {
 			return "", EndOut{}, err
 		}
 		setSession(ctx, e.SessionID)
-		out := EndOut{SessionID: e.SessionID.String(), Unknown: orEmpty(e.Unknown),
-			Saved:   SavedOut{WordsAdded: e.Saved.WordsAdded, WordsKnown: e.Saved.WordsKnown, Reviews: e.Saved.Reviews, Duplicates: e.Saved.Duplicates},
+		out := EndOut{SessionID: e.SessionID.String(), Unknown: orEmpty(e.Unknown), Mistakes: patternsOut(e.Mistakes),
+			Saved: SavedOut{WordsAdded: e.Saved.WordsAdded, WordsKnown: e.Saved.WordsKnown, Reviews: e.Saved.Reviews,
+				Duplicates: e.Saved.Duplicates, Mistakes: e.Saved.Mistakes},
 			Session: EndSessionOut{Minutes: e.Minutes, LocalDate: e.LocalDate.String()},
 			Streak:  StreakOut{Current: e.Streak.Current, Longest: e.Streak.Longest, PracticedToday: e.Streak.PracticedToday}, DueTomorrow: e.DueTomorrow}
 		return endText(out), out, nil
@@ -544,9 +667,10 @@ func startOut(b app.Bundle) StartOut {
 		Today: TodayOut{LocalDate: b.Today.Date.String(), Weekday: b.Today.Weekday, LocalTime: b.Today.Time, Timezone: b.Today.Zone},
 		Learner: LearnerOut{Name: l.Name, Level: l.Level, Goal: l.Goal, Romaji: l.Romaji, NativeLanguage: l.NativeLanguage,
 			Interests: orEmpty(l.Interests), TeachingNotes: l.TeachingNotes, TranscriptionQuirks: orEmpty(l.Quirks)},
-		Streak:  StreakOut{Current: b.Streak.Current, Longest: b.Streak.Longest, PracticedToday: b.Streak.PracticedToday},
-		Reviews: ReviewsOut{DueTotal: b.Reviews.DueTotal, Items: []ReviewItemOut{}},
-		Stats:   StatsOut{WordsTotal: b.Stats.WordsTotal, WordsMature: b.Stats.WordsMature, SessionsTotal: b.Stats.SessionsTotal, MinutesLast7d: b.Stats.MinutesLast7d},
+		Streak:        StreakOut{Current: b.Streak.Current, Longest: b.Streak.Longest, PracticedToday: b.Streak.PracticedToday},
+		Reviews:       ReviewsOut{DueTotal: b.Reviews.DueTotal, Items: []ReviewItemOut{}},
+		FocusMistakes: []FocusMistakeOut{}, KnownPatternKeys: orEmpty(b.KnownPatternKeys),
+		Stats: StatsOut{WordsTotal: b.Stats.WordsTotal, WordsMature: b.Stats.WordsMature, SessionsTotal: b.Stats.SessionsTotal, MinutesLast7d: b.Stats.MinutesLast7d},
 	}
 	if l.GoalDeadline != (domain.Date{}) {
 		out.Learner.GoalDeadline, out.Learner.DaysLeft = l.GoalDeadline.String(), &l.DaysLeft
@@ -562,6 +686,10 @@ func startOut(b app.Bundle) StartOut {
 			ls.EnglishSwitches = &v
 		}
 		out.LastSession = ls
+	}
+	for _, f := range b.FocusMistakes {
+		out.FocusMistakes = append(out.FocusMistakes, FocusMistakeOut{PatternKey: f.Key, Category: f.Category, Description: f.Description,
+			ExampleWrong: f.ExampleWrong, ExampleRight: f.ExampleRight, Errors: f.Errors, Status: f.Status})
 	}
 	for _, it := range b.Reviews.Items {
 		out.Reviews.Items = append(out.Reviews.Items, ReviewItemOut{Word: it.Word, Reading: it.Reading, Meaning: it.Meaning,
@@ -631,9 +759,21 @@ func searchText(o SearchOut) string {
 	return fmt.Sprintf("%d of %d words match: %s", len(o.Results), o.TotalWords, strings.Join(w, " · "))
 }
 
+func mistakesText(ps []PatternOut) string {
+	var w []string
+	for _, p := range ps {
+		if p.Problem != "" {
+			w = append(w, fmt.Sprintf("%s not saved: %s", p.PatternKey, p.Problem))
+			continue
+		}
+		w = append(w, fmt.Sprintf("%s %s (%d errors, %d correct in a row)", p.PatternKey, p.Changed, p.Errors, p.CorrectStreak))
+	}
+	return "Mistakes: " + strings.Join(w, "; ") + "."
+}
+
 func endText(o EndOut) string {
 	s := o.Saved
-	text := fmt.Sprintf("Saved: %d new words, %d already known, %d reviews", s.WordsAdded, s.WordsKnown, s.Reviews)
+	text := fmt.Sprintf("Saved: %d new words, %d already known, %d reviews, %d mistakes", s.WordsAdded, s.WordsKnown, s.Reviews, s.Mistakes)
 	if s.Duplicates > 0 {
 		text += fmt.Sprintf(" (%d duplicates ignored)", s.Duplicates)
 	}

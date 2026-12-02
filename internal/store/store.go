@@ -101,6 +101,34 @@ type Stats struct {
 	MinutesSince int // minutes of every finished session started since the given instant
 }
 
+// MistakePattern is a recurring error, keyed by (UserID, Key).
+type MistakePattern struct {
+	ID           uuid.UUID
+	UserID       uuid.UUID
+	Key          string // kebab-case, e.g. particle-ni-vs-de
+	Category     string
+	Description  string
+	ExampleWrong string
+	ExampleRight string
+	Errors       int
+	Streak       int
+	Relapses     int
+	Status       string
+	FirstSeenAt  time.Time
+	LastSeenAt   time.Time
+}
+
+// MistakeEvent is one observation of a pattern.
+type MistakeEvent struct {
+	ID        uuid.UUID
+	PatternID uuid.UUID
+	SessionID uuid.UUID
+	Kind      string // error or correct_use
+	Wrong     string
+	Right     string
+	CreatedAt time.Time
+}
+
 // Word is a learned word, keyed by (UserID, SurfaceNorm).
 type Word struct {
 	ID             uuid.UUID
@@ -253,4 +281,15 @@ type Tx interface {
 	// are due in all.
 	DueCards(ctx context.Context, userID uuid.UUID, before time.Time, limit int) ([]WordCard, int, error)
 	Stats(ctx context.Context, userID uuid.UUID, matureStability float64, since time.Time) (Stats, error)
+
+	// MistakePattern finds the user's pattern by key.
+	MistakePattern(ctx context.Context, userID uuid.UUID, key string) (MistakePattern, error)
+	// SaveMistakePattern inserts the pattern or updates the one with its id.
+	SaveMistakePattern(ctx context.Context, p MistakePattern) error
+	CreateMistakeEvent(ctx context.Context, e MistakeEvent) error
+	// FocusMistakes returns up to limit active or improving patterns: active first, then the
+	// most recently seen, then the most errors (ARCHITECTURE 9.5).
+	FocusMistakes(ctx context.Context, userID uuid.UUID, limit int) ([]MistakePattern, error)
+	// PatternKeys returns up to limit keys of patterns not yet fixed, most recently seen first.
+	PatternKeys(ctx context.Context, userID uuid.UUID, limit int) ([]string, error)
 }

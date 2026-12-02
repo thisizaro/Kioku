@@ -19,6 +19,7 @@ type EndInput struct {
 	Mode                string
 	NewWords            []WordInput
 	Reviews             []ReviewInput
+	Mistakes            []MistakeInput
 	NextPlan            string
 	GoodSentences       []string
 	LongestJPStretchMin *float64
@@ -27,7 +28,7 @@ type EndInput struct {
 
 // Saved counts what end_session stored.
 type Saved struct {
-	WordsAdded, WordsKnown, Reviews, Duplicates int
+	WordsAdded, WordsKnown, Reviews, Duplicates, Mistakes int
 }
 
 // Ended is the result of End.
@@ -35,6 +36,7 @@ type Ended struct {
 	SessionID   uuid.UUID
 	Saved       Saved
 	Unknown     []string
+	Mistakes    []MistakeResult
 	Minutes     int
 	LocalDate   domain.Date
 	Streak      domain.Streak
@@ -80,6 +82,16 @@ func (l *Lessons) End(ctx context.Context, userID uuid.UUID, in EndInput) (Ended
 		if err != nil {
 			return err
 		}
+		mistakes, err := l.logIn(ctx, tx, user, ses, in.Mistakes)
+		if err != nil {
+			return err
+		}
+		logged := 0
+		for _, m := range mistakes {
+			if m.Problem == "" && m.Changed != "ignored" {
+				logged++
+			}
+		}
 		if in.Mode != "" && in.Mode != ses.Mode {
 			if err := tx.SetSessionMode(ctx, ses.ID, in.Mode); err != nil {
 				return err
@@ -110,8 +122,9 @@ func (l *Lessons) End(ctx context.Context, userID uuid.UUID, in EndInput) (Ended
 			return err
 		}
 		out = Ended{
-			SessionID: ses.ID, Unknown: rec.Unknown, Minutes: closed.Minutes, LocalDate: closed.LocalDate,
-			Saved:  Saved{WordsAdded: len(added.New), WordsKnown: len(added.Known), Reviews: len(rec.Done), Duplicates: len(rec.Duplicates)},
+			SessionID: ses.ID, Unknown: rec.Unknown, Mistakes: mistakes, Minutes: closed.Minutes, LocalDate: closed.LocalDate,
+			Saved: Saved{WordsAdded: len(added.New), WordsKnown: len(added.Known), Reviews: len(rec.Done),
+				Duplicates: len(rec.Duplicates), Mistakes: logged},
 			Streak: domain.StreakOf(days, today), DueTomorrow: due,
 		}
 		return nil

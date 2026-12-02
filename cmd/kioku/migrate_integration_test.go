@@ -23,12 +23,12 @@ func TestMigrateCommands(t *testing.T) {
 	for _, s := range []struct {
 		cmd     string
 		version int
-	}{{"status", 0}, {"up", 2}, {"status", 2}, {"up", 2}, {"down", 1}, {"status", 1}, {"up", 2}} {
+	}{{"status", 0}, {"up", 3}, {"status", 3}, {"up", 3}, {"down", 2}, {"status", 2}, {"up", 3}} {
 		var out bytes.Buffer
 		if err := run(context.Background(), []string{"migrate", s.cmd}, e, io.Discard, &out); err != nil {
 			t.Fatalf("%s: %v", s.cmd, err)
 		}
-		if want := fmt.Sprintf(`"version":%d,"target":2`, s.version); !strings.Contains(out.String(), want) {
+		if want := fmt.Sprintf(`"version":%d,"target":3`, s.version); !strings.Contains(out.String(), want) {
 			t.Errorf("%s: %s, want %s", s.cmd, out.String(), want)
 		}
 	}

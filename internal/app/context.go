@@ -93,6 +93,8 @@ type Bundle struct {
 	Streak           domain.Streak
 	LastSession      *LastSession
 	Reviews          DueReviews
+	FocusMistakes    []FocusMistake
+	KnownPatternKeys []string
 	Stats            BundleStats
 }
 
@@ -185,6 +187,9 @@ func (l *Lessons) fill(ctx context.Context, tx store.Tx, userID uuid.UUID, ses s
 			SuggestedMode: srs.SuggestedMode(toSRSCard(wc.Card))})
 	}
 
+	if b.FocusMistakes, b.KnownPatternKeys, err = focus(ctx, tx, user.ID); err != nil {
+		return err
+	}
 	st, err := tx.Stats(ctx, user.ID, matureStability, today.AddDays(-6).Start(loc))
 	if err != nil {
 		return err

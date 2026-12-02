@@ -132,6 +132,17 @@ func (f textFormat) render(b app.Bundle) string {
 			line("Suggested: weave %s into conversation; ask the rest as production.", strings.Join(woven, ", "))
 		}
 	}
+	if len(b.FocusMistakes) > 0 {
+		var fm []string
+		for _, m := range b.FocusMistakes {
+			item := fmt.Sprintf("%s (%dx)", m.Key, m.Errors)
+			if m.ExampleWrong != "" && m.ExampleRight != "" {
+				item += fmt.Sprintf(" %q to %q", cutm(m.ExampleWrong, 60), cutm(m.ExampleRight, 60))
+			}
+			fm = append(fm, item)
+		}
+		line("Focus mistakes: %s", strings.Join(fm, "; "))
+	}
 	line("Words: %d (%d mature) · %d minutes in the last 7 days", b.Stats.WordsTotal, b.Stats.WordsMature, b.Stats.MinutesLast7d)
 	if shortened {
 		line("Some fields are shortened here; the structured result has them in full.")

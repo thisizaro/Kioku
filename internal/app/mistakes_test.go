@@ -1,0 +1,115 @@
+package app
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/thisizaro/kioku/internal/store"
+	"github.com/thisizaro/kioku/internal/store/memstore"
+)
+
+func mistakeSuite(t *testing.T, open func(*testing.T) store.DB) {
+	for name, f := range map[string]func(*testing.T, store.DB){
+		"log and fix":             mistakesLogAndFix,
+		"twice in one lesson":     mistakesTwiceInALesson,
+		"first error needs words": mistakesNeedDescription,
+		"focus in the bundle":     mistakesInBundle,
+		"in end_session":          mistakesInEnd,
+	} {
+		t.Run(name, func(t *testing.T) { f(t, open(t)) })
+	}
+}
+
+func TestMistakes(t *testing.T) { mistakeSuite(t, func(*testing.T) store.DB { return memstore.New() }) }
+
+var niDe = MistakeInput{PatternKey: "particle-ni-vs-de", Category: "particle", Description: "Uses に instead of で for the place of an action",
+	Wrong: "学校に勉強します", Right: "学校で勉強します"}
+
+func logM(t *testing.T, l *Lessons, u store.User, items ...MistakeInput) []MistakeResult {
+	t.Helper()
+	got, err := l.LogMistakes(context.Background(), u.ID, "", items)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got.Results
+}
+
+func mistakesLogAndFix(t *testing.T, db store.DB) {
+	l, clk, u := seededLearner(t, db)
+	if r := logM(t, l, u, niDe); r[0].Changed != "new" || r[0].Errors != 1 || r[0].Status != "active" {
+		t.Fatalf("%+v", r)
+	}
+	use := MistakeInput{PatternKey: niDe.PatternKey, Category: "particle", Kind: "correct_use"}
+	var last []MistakeResult
+	for range 3 {
+		clk.add(time.Minute)
+		last = logM(t, l, u, use)
+	}
+	if last[0].Changed != "fixed" || last[0].Status != "fixed" {
+		t.Errorf("three correct uses: %+v", last)
+	}
+	clk.add(time.Minute)
+	if r := logM(t, l, u, niDe); r[0].Changed != "relapsed" || r[0].Errors != 2 {
+		t.Errorf("relapse: %+v", r)
+	}
+	if r := logM(t, l, u, MistakeInput{PatternKey: "never-logged", Category: "other", Kind: "correct_use"}); r[0].Changed != "ignored" {
+		t.Errorf("unknown correct use: %+v", r)
+	}
+}
+
+// PRD AC-8.4: the same mistake twice in a lesson is one pattern with count 2.
+func mistakesTwiceInALesson(t *testing.T, db store.DB) {
+	l, _, u := seededLearner(t, db)
+	second := niDe
+	second.Description = "" // known by then
+	r := logM(t, l, u, niDe, second)
+	if len(r) != 2 || r[1].Errors != 2 || r[1].Changed != "updated" {
+		t.Errorf("%+v", r)
+	}
+	b, _ := l.Start(context.Background(), u.ID, "text", nil)
+	if len(b.FocusMistakes) != 1 || b.FocusMistakes[0].Errors != 2 {
+		t.Errorf("%+v", b.FocusMistakes)
+	}
+}
+
+func mistakesNeedDescription(t *testing.T, db store.DB) {
+	l, _, u := seededLearner(t, db)
+	r := logM(t, l, u, MistakeInput{PatternKey: "no-description", Category: "other"}, niDe)
+	if r[0].Problem == "" || r[1].Changed != "new" {
+		t.Errorf("one bad item must not stop the others: %+v", r)
+	}
+}
+
+func mistakesInBundle(t *testing.T, db store.DB) {
+	l, clk, u := seededLearner(t, db)
+	logM(t, l, u, niDe)
+	clk.add(time.Minute)
+	logM(t, l, u, MistakeInput{PatternKey: "ga-with-suki", Category: "particle", Description: "を with 好き", Wrong: "コーヒーを好き", Right: "コーヒーが好き"})
+	b, err := l.Start(context.Background(), u.ID, "text", nil)
+	if err != nil || len(b.FocusMistakes) != 2 || b.FocusMistakes[0].Key != "ga-with-suki" || len(b.KnownPatternKeys) != 2 {
+		t.Errorf("%+v %+v %v", b.FocusMistakes, b.KnownPatternKeys, err)
+	}
+}
+
+func mistakesInEnd(t *testing.T, db store.DB) {
+	l, clk, u := seededLearner(t, db)
+	clk.add(10 * time.Minute)
+	in := lessonInput("")
+	in.Mistakes = []MistakeInput{niDe}
+	e, err := l.End(context.Background(), u.ID, in)
+	if err != nil || e.Saved.Mistakes != 1 || len(e.Mistakes) != 1 {
+		t.Fatalf("%+v %v", e, err)
+	}
+	clk.add(time.Minute)
+	again, err := l.End(context.Background(), u.ID, in) // a retry: the same error again
+	if err != nil || again.Mistakes[0].Errors != 2 {
+		t.Errorf("%+v %v", again, err)
+	}
+	bad := lessonInput("")
+	bad.Mistakes = []MistakeInput{{PatternKey: "x", Category: "other", Description: strings.Repeat("a", 3), Wrong: "a\x00"}}
+	if _, err := l.End(context.Background(), u.ID, bad); err == nil {
+		t.Error("NUL accepted")
+	}
+}

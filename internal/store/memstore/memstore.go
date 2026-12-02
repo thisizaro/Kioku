@@ -27,10 +27,12 @@ type state struct {
 	words    map[uuid.UUID]store.Word
 	cards    map[uuid.UUID]store.Card
 	logs     map[uuid.UUID]store.ReviewLog
+	mistakes map[uuid.UUID]store.MistakePattern
+	events   map[uuid.UUID]store.MistakeEvent
 }
 
 func (s state) clone() state {
-	return state{users: maps.Clone(s.users), profiles: maps.Clone(s.profiles), notes: maps.Clone(s.notes), tokens: maps.Clone(s.tokens), sessions: maps.Clone(s.sessions), words: maps.Clone(s.words), cards: maps.Clone(s.cards), logs: maps.Clone(s.logs)}
+	return state{users: maps.Clone(s.users), profiles: maps.Clone(s.profiles), notes: maps.Clone(s.notes), tokens: maps.Clone(s.tokens), sessions: maps.Clone(s.sessions), words: maps.Clone(s.words), cards: maps.Clone(s.cards), logs: maps.Clone(s.logs), mistakes: maps.Clone(s.mistakes), events: maps.Clone(s.events)}
 }
 
 // DB implements store.DB.
@@ -41,7 +43,7 @@ type DB struct {
 
 // New returns an empty store.
 func New() *DB {
-	return &DB{data: state{users: map[uuid.UUID]store.User{}, profiles: map[uuid.UUID]store.Profile{}, notes: map[uuid.UUID]store.SessionNotes{}, tokens: map[uuid.UUID]store.Token{}, sessions: map[uuid.UUID]store.Session{}, words: map[uuid.UUID]store.Word{}, cards: map[uuid.UUID]store.Card{}, logs: map[uuid.UUID]store.ReviewLog{}}}
+	return &DB{data: state{users: map[uuid.UUID]store.User{}, profiles: map[uuid.UUID]store.Profile{}, notes: map[uuid.UUID]store.SessionNotes{}, tokens: map[uuid.UUID]store.Token{}, sessions: map[uuid.UUID]store.Session{}, words: map[uuid.UUID]store.Word{}, cards: map[uuid.UUID]store.Card{}, logs: map[uuid.UUID]store.ReviewLog{}, mistakes: map[uuid.UUID]store.MistakePattern{}, events: map[uuid.UUID]store.MistakeEvent{}}}
 }
 
 // InTx implements store.DB.
@@ -622,4 +624,95 @@ func (t *tx) Stats(ctx context.Context, userID uuid.UUID, matureStability float6
 		}
 	}
 	return s, nil
+}
+
+func (t *tx) MistakePattern(ctx context.Context, userID uuid.UUID, key string) (store.MistakePattern, error) {
+	if err := t.check(ctx); err != nil {
+		return store.MistakePattern{}, err
+	}
+	for _, p := range t.data.mistakes {
+		if p.UserID == userID && p.Key == key {
+			return p, nil
+		}
+	}
+	return store.MistakePattern{}, store.ErrNotFound
+}
+
+func (t *tx) SaveMistakePattern(ctx context.Context, p store.MistakePattern) error {
+	if err := t.check(ctx); err != nil {
+		return err
+	}
+	if store.HasNUL(p.Key, p.Category, p.Description, p.ExampleWrong, p.ExampleRight) {
+		return t.fail(store.ErrInvalidText)
+	}
+	if _, ok := t.data.users[p.UserID]; !ok {
+		return t.fail(store.ErrNotFound)
+	}
+	for id, other := range t.data.mistakes {
+		if id != p.ID && other.UserID == p.UserID && other.Key == p.Key {
+			return t.fail(store.ErrDuplicate)
+		}
+	}
+	p.FirstSeenAt, p.LastSeenAt = micro(p.FirstSeenAt), micro(p.LastSeenAt)
+	t.data.mistakes[p.ID] = p
+	return nil
+}
+
+func (t *tx) CreateMistakeEvent(ctx context.Context, e store.MistakeEvent) error {
+	if err := t.check(ctx); err != nil {
+		return err
+	}
+	if store.HasNUL(e.Wrong, e.Right) {
+		return t.fail(store.ErrInvalidText)
+	}
+	if _, ok := t.data.mistakes[e.PatternID]; !ok {
+		return t.fail(store.ErrNotFound)
+	}
+	e.CreatedAt = micro(e.CreatedAt)
+	t.data.events[e.ID] = e
+	return nil
+}
+
+func (t *tx) FocusMistakes(ctx context.Context, userID uuid.UUID, limit int) ([]store.MistakePattern, error) {
+	if err := t.check(ctx); err != nil {
+		return nil, err
+	}
+	var out []store.MistakePattern
+	for _, p := range t.data.mistakes {
+		if p.UserID == userID && p.Status != "fixed" {
+			out = append(out, p)
+		}
+	}
+	slices.SortFunc(out, func(a, b store.MistakePattern) int {
+		return cmp.Or(cmp.Compare(rankStatus(a.Status), rankStatus(b.Status)), b.LastSeenAt.Compare(a.LastSeenAt),
+			cmp.Compare(b.Errors, a.Errors), strings.Compare(a.Key, b.Key))
+	})
+	return out[:min(len(out), max(limit, 0))], nil
+}
+
+func rankStatus(s string) int {
+	if s == "active" {
+		return 0
+	}
+	return 1
+}
+
+func (t *tx) PatternKeys(ctx context.Context, userID uuid.UUID, limit int) ([]string, error) {
+	if err := t.check(ctx); err != nil {
+		return nil, err
+	}
+	var open []store.MistakePattern
+	for _, p := range t.data.mistakes {
+		if p.UserID == userID && p.Status != "fixed" {
+			open = append(open, p)
+		}
+	}
+	slices.SortFunc(open, func(a, b store.MistakePattern) int {
+		return cmp.Or(b.LastSeenAt.Compare(a.LastSeenAt), strings.Compare(a.Key, b.Key))
+	})
+	out := []string{}
+	for _, p := range open[:min(len(open), max(limit, 0))] {
+		out = append(out, p.Key)
+	}
+	return out, nil
 }

@@ -99,7 +99,7 @@ func TestToolList(t *testing.T) {
 			t.Errorf("%s: not marked non-destructive", tool.Name)
 		}
 	}
-	if strings.Join(names, ",") != "add_words,end_session,ping,record_reviews,search_words,start_session" {
+	if strings.Join(names, ",") != "add_words,end_session,log_mistakes,ping,record_reviews,search_words,start_session" {
 		t.Errorf("tools %v", names)
 	}
 }
@@ -182,7 +182,12 @@ func TestToolInputLimits(t *testing.T) {
 		{"end_session", map[string]any{"summary": "a", "longest_japanese_stretch_min": 241.0}, false},
 		{"end_session", map[string]any{"summary": "a", "english_switches": -1}, false},
 		{"end_session", map[string]any{"summary": "a", "session_id": "not-a-session"}, false},
-		{"end_session", map[string]any{"summary": "a", "mistakes": []any{"M2 field"}}, true},
+		{"end_session", map[string]any{"summary": "a", "mistakes": []any{map[string]any{"pattern_key": "particle-ni-vs-de", "category": "particle", "description": "d"}}}, true},
+		{"end_session", map[string]any{"summary": "a", "mistakes": []any{map[string]any{"pattern_key": "Not Kebab", "category": "particle"}}}, false},
+		{"log_mistakes", map[string]any{"items": []any{map[string]any{"pattern_key": "a-b", "category": "grammar"}}}, false},
+		{"log_mistakes", map[string]any{"items": []any{map[string]any{"pattern_key": "a-b", "category": "other", "kind": "slip"}}}, false},
+		{"log_mistakes", map[string]any{"items": []any{}}, false},
+		{"log_mistakes", map[string]any{"items": []any{map[string]any{"pattern_key": "a-b", "category": "other", "description": "d"}}}, true},
 		{"add_words", map[string]any{"words": []any{map[string]any{"word": "a", "reading": "a", "meaning": "m", "example_ja": long(201)}}}, false},
 		{"add_words", map[string]any{"words": []any{map[string]any{"word": "a", "reading": "a", "meaning": "m", "example_en": long(201)}}}, false},
 		{"add_words", map[string]any{"words": []any{map[string]any{"word": "a", "reading": "a", "meaning": "m", "tags": []string{long(31)}}}}, false},

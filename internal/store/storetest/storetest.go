@@ -63,6 +63,7 @@ func Run(t *testing.T, open func(t *testing.T) store.DB) {
 		"due cards":                         dueCards,
 		"stats":                             stats,
 		"latest closed by end time":         latestClosed,
+		"mistakes":                          mistakes,
 		"cancelled context":                 cancelledContext,
 	} {
 		t.Run(name, func(t *testing.T) { f(t, open(t)) })
@@ -1052,4 +1053,70 @@ func latestClosed(t *testing.T, db store.DB) {
 		}
 		return nil
 	})
+}
+
+func mistakes(t *testing.T, db store.DB) {
+	u, other := withUser(t, db), withUser(t, db)
+	ses := withSession(t, db, u, at)
+	mk := func(key, status string, errors int, seen time.Duration) store.MistakePattern {
+		return store.MistakePattern{ID: uuid.New(), UserID: u.ID, Key: key, Category: "particle", Description: "d",
+			Errors: errors, Status: status, FirstSeenAt: at, LastSeenAt: at.Add(seen)}
+	}
+	pats := []store.MistakePattern{
+		mk("improving-recent", "improving", 1, 5*time.Hour), mk("active-old", "active", 9, time.Hour),
+		mk("active-new", "active", 1, 4*time.Hour), mk("fixed", "fixed", 5, 6*time.Hour), mk("active-mid", "active", 2, 2*time.Hour),
+	}
+	inTx(t, db, func(ctx context.Context, tx store.Tx) error {
+		for _, p := range pats {
+			if err := tx.SaveMistakePattern(ctx, p); err != nil {
+				return err
+			}
+		}
+		foreign := mk("active-new", "active", 50, 9*time.Hour)
+		foreign.UserID = other.ID
+		return tx.SaveMistakePattern(ctx, foreign)
+	})
+	inTx(t, db, func(ctx context.Context, tx store.Tx) error {
+		got, err := tx.MistakePattern(ctx, u.ID, "active-new")
+		if err != nil || got.ID != pats[2].ID || got.Errors != 1 {
+			t.Errorf("%+v %v", got, err)
+		}
+		got.Errors, got.ExampleWrong, got.LastSeenAt = 7, "私は学校に勉強します", at.Add(7*time.Hour)
+		if err := tx.SaveMistakePattern(ctx, got); err != nil {
+			return err
+		}
+		if _, err := tx.MistakePattern(ctx, u.ID, "nope"); !errors.Is(err, store.ErrNotFound) {
+			t.Errorf("unknown key: %v", err)
+		}
+		return tx.CreateMistakeEvent(ctx, store.MistakeEvent{ID: uuid.New(), PatternID: got.ID, SessionID: ses.ID,
+			Kind: "error", Wrong: "学校に勉強", Right: "学校で勉強", CreatedAt: at})
+	})
+	inTx(t, db, func(ctx context.Context, tx store.Tx) error {
+		focus, err := tx.FocusMistakes(ctx, u.ID, 3)
+		var keys []string
+		for _, f := range focus {
+			keys = append(keys, f.Key)
+		}
+		if want := []string{"active-new", "active-mid", "active-old"}; err != nil || !slices.Equal(keys, want) {
+			t.Errorf("focus %v %v, want %v", keys, err, want)
+		}
+		if focus[0].Errors != 7 || focus[0].ExampleWrong != "私は学校に勉強します" {
+			t.Errorf("update lost: %+v", focus[0])
+		}
+		all, err := tx.PatternKeys(ctx, u.ID, 20)
+		if want := []string{"active-new", "improving-recent", "active-mid", "active-old"}; err != nil || !slices.Equal(all, want) {
+			t.Errorf("keys %v %v, want %v", all, err, want)
+		}
+		if two, _ := tx.PatternKeys(ctx, u.ID, 2); len(two) != 2 {
+			t.Errorf("limit: %v", two)
+		}
+		return nil
+	})
+	err := db.InTx(context.Background(), func(ctx context.Context, tx store.Tx) error {
+		dup := mk("active-new", "active", 1, 0)
+		return tx.SaveMistakePattern(ctx, dup)
+	})
+	if !errors.Is(err, store.ErrDuplicate) {
+		t.Errorf("a second pattern with the same key: %v", err)
+	}
 }
