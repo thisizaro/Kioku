@@ -71,6 +71,7 @@ const (
 	maxPlanTitle     = 120
 	maxPlanGoal      = 200
 	maxUnitText      = 300
+	maxStartOffset   = 365 // days before or after today
 )
 
 func (in PlanInput) check() error {
@@ -129,6 +130,10 @@ func (l *Lessons) SetCoursePlan(ctx context.Context, userID uuid.UUID, in PlanIn
 		start := domain.LocalDate(now, loc)
 		if in.StartDate != "" {
 			start, _ = domain.ParseDate(in.StartDate) // checked above
+			today := domain.LocalDate(now, loc)
+			if start.Before(today.AddDays(-maxStartOffset)) || today.AddDays(maxStartOffset).Before(start) {
+				return bad("start_date", fmt.Sprintf("must be within %d days of today (%s)", maxStartOffset, today))
+			}
 		}
 		old, oldUnits, err := tx.ActivePlan(ctx, user.ID)
 		switch {
@@ -222,12 +227,21 @@ func courseOf(ctx context.Context, tx store.Tx, userID uuid.UUID, today domain.D
 // completeUnit marks the current unit done and the next one current. A lesson completes at
 // most one unit, so a retried end_session does not skip a week (DEC-0043).
 func (l *Lessons) completeUnit(ctx context.Context, tx store.Tx, userID uuid.UUID, ses store.Session) (*CourseEnded, error) {
-	_, units, i, err := activeUnit(ctx, tx, userID)
+	p, units, i, err := activeUnit(ctx, tx, userID)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, bad("unit_completed", "the learner has no course plan; leave unit_completed out")
 	}
 	if err != nil {
 		return nil, err
+	}
+	if ses.Status == store.SessionClosed && p.CreatedAt.After(ses.EndedAt) {
+		// A retry after the plan was replaced: the checkpoint passed belongs to the plan that
+		// was active when the lesson ended, so nothing in this plan is completed.
+		out := &CourseEnded{}
+		if i >= 0 {
+			out.NextUnit = &NextUnit{Week: units[i].Week, Situation: units[i].Situation}
+		}
+		return out, nil
 	}
 	next := func(i int) *CourseEnded {
 		out := &CourseEnded{UnitCompleted: true}

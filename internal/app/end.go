@@ -77,9 +77,10 @@ func (l *Lessons) End(ctx context.Context, userID uuid.UUID, in EndInput) (Ended
 		if err != nil {
 			return err
 		}
-		// A session that is already closed means this is a retry of an end_session that
+		// A lesson closed by end_session means this is a retry of an end_session that
 		// succeeded: mistakes and the note append were saved then and are not applied again.
-		retry := ses.Status != store.SessionOpen
+		// An auto-closed lesson was never saved by end_session, so it is not a retry.
+		retry := ses.Status == store.SessionClosed
 		added, err := l.Words.AddIn(ctx, tx, user, ses, in.NewWords)
 		if err != nil {
 			return err
