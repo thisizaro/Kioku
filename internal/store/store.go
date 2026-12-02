@@ -5,6 +5,7 @@ package store
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -17,6 +18,8 @@ var (
 	ErrNotFound = errors.New("not found")
 	// ErrDuplicate means a unique key is already taken.
 	ErrDuplicate = errors.New("duplicate")
+	// ErrInvalidText means a string holds a NUL character, which Postgres text cannot store.
+	ErrInvalidText = errors.New("text contains a NUL character")
 )
 
 // User is a learner.
@@ -65,6 +68,85 @@ type Session struct {
 	Minutes        int // 0 while open
 }
 
+// Word is a learned word, keyed by (UserID, SurfaceNorm).
+type Word struct {
+	ID             uuid.UUID
+	UserID         uuid.UUID
+	Surface        string
+	SurfaceNorm    string
+	Reading        string
+	ReadingNorm    string
+	Meaning        string
+	PartOfSpeech   string
+	ExampleJA      string
+	ExampleEN      string
+	Tags           []string
+	Source         string
+	Encounters     int
+	FirstSessionID uuid.UUID
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+}
+
+// Card is a word's review schedule, in go-fsrs terms. State: 0 new, 1 learning, 2 review,
+// 3 relearning.
+type Card struct {
+	ID             uuid.UUID
+	UserID         uuid.UUID
+	WordID         uuid.UUID
+	Due            time.Time
+	Stability      float64
+	Difficulty     float64
+	ScheduledDays  uint64
+	Reps           uint64
+	Lapses         uint64
+	State          int8
+	LastReview     time.Time
+	RemainingSteps int
+}
+
+// ReviewLog is one graded review with the card's state after it.
+type ReviewLog struct {
+	ID             uuid.UUID
+	UserID         uuid.UUID
+	CardID         uuid.UUID
+	SessionID      uuid.UUID
+	Result         string
+	Mode           string
+	Rating         int
+	Note           string
+	ReviewedAt     time.Time
+	State          int8
+	Due            time.Time
+	Stability      float64
+	Difficulty     float64
+	ScheduledDays  uint64
+	RemainingSteps int
+}
+
+// HasNUL reports whether any of the strings holds a NUL character.
+func HasNUL(s ...string) bool {
+	for _, x := range s {
+		if strings.ContainsRune(x, 0) {
+			return true
+		}
+	}
+	return false
+}
+
+// WordCard is a word with its card.
+type WordCard struct {
+	Word Word
+	Card Card
+}
+
+// WordQuery finds words by any of its fields; empty fields are not used.
+type WordQuery struct {
+	Surface  string   // exact normalised surface
+	Readings []string // exact normalised readings
+	Meaning  string   // substring of the meaning, case-insensitive
+}
+
 // DB opens transactions.
 type DB interface {
 	// InTx runs f in one transaction, which is rolled back if f fails or panics.
@@ -107,4 +189,20 @@ type Tx interface {
 	// PracticeDays lists the user's distinct local dates with a session that counts toward a
 	// streak (ARCHITECTURE 9.6), oldest first.
 	PracticeDays(ctx context.Context, userID uuid.UUID) ([]domain.Date, error)
+
+	// UpsertWord inserts w, or updates the word with the same normalised surface: missing
+	// details are filled, and encounters grow by one if the word was last saved before
+	// lessonStart in another session. It returns the stored word and whether it was new.
+	UpsertWord(ctx context.Context, w Word, lessonStart time.Time) (Word, bool, error)
+	CreateCard(ctx context.Context, c Card) error
+	// WordCard finds the user's word by normalised surface and locks its card.
+	WordCard(ctx context.Context, userID uuid.UUID, surfaceNorm string) (WordCard, error)
+	UpdateCard(ctx context.Context, c Card) error
+	// CreateReviewLog fails with ErrDuplicate if the card was already graded in the session.
+	CreateReviewLog(ctx context.Context, l ReviewLog) error
+	// LastResult is the result of the card's latest review, or "".
+	LastResult(ctx context.Context, cardID uuid.UUID) (string, error)
+	// SearchWords returns at most limit matches, exact surface or reading matches first, then
+	// by surface in byte order, and how many words the user has in total.
+	SearchWords(ctx context.Context, userID uuid.UUID, q WordQuery, limit int) ([]WordCard, int, error)
 }

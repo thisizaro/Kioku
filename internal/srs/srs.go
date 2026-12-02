@@ -23,6 +23,9 @@ const matureStability = 21
 // specifies; the weights are the same for every scheduler.
 var ranker = fsrs.NewFSRS(fsrs.DefaultParam())
 
+// State is a card's learning stage: new, learning, review or relearning.
+type State = fsrs.State
+
 // Card is the scheduling state of one word.
 type Card = fsrs.Card
 

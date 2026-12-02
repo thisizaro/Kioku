@@ -2,10 +2,13 @@
 package memstore
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"maps"
+	"math"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -20,10 +23,13 @@ type state struct {
 	profiles map[uuid.UUID]bool
 	tokens   map[uuid.UUID]store.Token
 	sessions map[uuid.UUID]store.Session
+	words    map[uuid.UUID]store.Word
+	cards    map[uuid.UUID]store.Card
+	logs     map[uuid.UUID]store.ReviewLog
 }
 
 func (s state) clone() state {
-	return state{users: maps.Clone(s.users), profiles: maps.Clone(s.profiles), tokens: maps.Clone(s.tokens), sessions: maps.Clone(s.sessions)}
+	return state{users: maps.Clone(s.users), profiles: maps.Clone(s.profiles), tokens: maps.Clone(s.tokens), sessions: maps.Clone(s.sessions), words: maps.Clone(s.words), cards: maps.Clone(s.cards), logs: maps.Clone(s.logs)}
 }
 
 // DB implements store.DB.
@@ -34,7 +40,7 @@ type DB struct {
 
 // New returns an empty store.
 func New() *DB {
-	return &DB{data: state{users: map[uuid.UUID]store.User{}, profiles: map[uuid.UUID]bool{}, tokens: map[uuid.UUID]store.Token{}, sessions: map[uuid.UUID]store.Session{}}}
+	return &DB{data: state{users: map[uuid.UUID]store.User{}, profiles: map[uuid.UUID]bool{}, tokens: map[uuid.UUID]store.Token{}, sessions: map[uuid.UUID]store.Session{}, words: map[uuid.UUID]store.Word{}, cards: map[uuid.UUID]store.Card{}, logs: map[uuid.UUID]store.ReviewLog{}}}
 }
 
 // InTx implements store.DB.
@@ -294,7 +300,7 @@ func (t *tx) OpenSessionsIdleSince(ctx context.Context, userID uuid.UUID, before
 	return out, nil
 }
 
-// PracticeDays counts minutes only; reviews and new words join in T1.7, with their tables.
+// PracticeDays implements store.Tx.
 func (t *tx) PracticeDays(ctx context.Context, userID uuid.UUID) ([]domain.Date, error) {
 	if err := t.check(ctx); err != nil {
 		return nil, err
@@ -303,12 +309,177 @@ func (t *tx) PracticeDays(ctx context.Context, userID uuid.UUID) ([]domain.Date,
 	for _, s := range t.data.sessions {
 		minutes := s.Minutes
 		if s.Status == store.SessionOpen {
-			minutes = int(s.LastActivityAt.Sub(s.StartedAt).Minutes())
+			minutes = int(math.Ceil(s.LastActivityAt.Sub(s.StartedAt).Minutes())) // as Close rounds
 		}
-		if s.UserID == userID && minutes >= store.PracticeMinutes && !slices.Contains(out, s.LocalDate) {
+		reviews, words := 0, 0
+		for _, l := range t.data.logs {
+			if l.SessionID == s.ID {
+				reviews++
+			}
+		}
+		for _, w := range t.data.words {
+			if w.FirstSessionID == s.ID {
+				words++
+			}
+		}
+		counts := minutes >= store.PracticeMinutes || reviews >= store.PracticeReviews || words >= store.PracticeWords
+		if s.UserID == userID && counts && !slices.Contains(out, s.LocalDate) {
 			out = append(out, s.LocalDate)
 		}
 	}
 	slices.SortFunc(out, func(a, b domain.Date) int { return a.Sub(b) })
 	return out, nil
+}
+
+func (t *tx) UpsertWord(ctx context.Context, w store.Word, lessonStart time.Time) (store.Word, bool, error) {
+	if err := t.check(ctx); err != nil {
+		return store.Word{}, false, err
+	}
+	if store.HasNUL(append([]string{w.Surface, w.SurfaceNorm, w.Reading, w.ReadingNorm, w.Meaning, w.PartOfSpeech, w.ExampleJA, w.ExampleEN}, w.Tags...)...) {
+		return store.Word{}, false, t.fail(store.ErrInvalidText)
+	}
+	if _, ok := t.data.users[w.UserID]; !ok {
+		return store.Word{}, false, t.fail(store.ErrNotFound)
+	}
+	w.CreatedAt, w.UpdatedAt = micro(w.CreatedAt), micro(w.UpdatedAt)
+	w.Tags = slices.Clone(w.Tags)
+	for id, old := range t.data.words {
+		if old.UserID != w.UserID || old.SurfaceNorm != w.SurfaceNorm {
+			continue
+		}
+		if old.FirstSessionID != w.FirstSessionID && old.UpdatedAt.Before(lessonStart) {
+			old.Encounters++
+		}
+		old.PartOfSpeech = cmp.Or(old.PartOfSpeech, w.PartOfSpeech)
+		old.ExampleJA = cmp.Or(old.ExampleJA, w.ExampleJA)
+		old.ExampleEN = cmp.Or(old.ExampleEN, w.ExampleEN)
+		old.UpdatedAt = w.UpdatedAt
+		t.data.words[id] = old
+		return old, false, nil
+	}
+	if w.Tags == nil {
+		w.Tags = []string{}
+	}
+	t.data.words[w.ID] = w
+	return w, true, nil
+}
+
+func (t *tx) CreateCard(ctx context.Context, c store.Card) error {
+	if err := t.check(ctx); err != nil {
+		return err
+	}
+	if w, ok := t.data.words[c.WordID]; !ok || w.UserID != c.UserID {
+		return t.fail(store.ErrNotFound)
+	}
+	for _, other := range t.data.cards {
+		if other.WordID == c.WordID {
+			return t.fail(store.ErrDuplicate)
+		}
+	}
+	c.Due, c.LastReview = micro(c.Due), micro(c.LastReview)
+	t.data.cards[c.ID] = c
+	return nil
+}
+
+func (t *tx) WordCard(ctx context.Context, userID uuid.UUID, surfaceNorm string) (store.WordCard, error) {
+	if err := t.check(ctx); err != nil {
+		return store.WordCard{}, err
+	}
+	for _, w := range t.data.words {
+		if w.UserID != userID || w.SurfaceNorm != surfaceNorm {
+			continue
+		}
+		for _, c := range t.data.cards {
+			if c.WordID == w.ID {
+				return store.WordCard{Word: w, Card: c}, nil
+			}
+		}
+	}
+	return store.WordCard{}, store.ErrNotFound
+}
+
+func (t *tx) UpdateCard(ctx context.Context, c store.Card) error {
+	if err := t.check(ctx); err != nil {
+		return err
+	}
+	if _, ok := t.data.cards[c.ID]; ok {
+		c.Due, c.LastReview = micro(c.Due), micro(c.LastReview)
+		t.data.cards[c.ID] = c
+	}
+	return nil
+}
+
+func (t *tx) CreateReviewLog(ctx context.Context, l store.ReviewLog) error {
+	if err := t.check(ctx); err != nil {
+		return err
+	}
+	if _, ok := t.data.cards[l.CardID]; !ok {
+		return t.fail(store.ErrNotFound)
+	}
+	for _, other := range t.data.logs {
+		if other.CardID == l.CardID && other.SessionID == l.SessionID && l.SessionID != uuid.Nil {
+			return t.fail(store.ErrDuplicate)
+		}
+	}
+	l.ReviewedAt, l.Due = micro(l.ReviewedAt), micro(l.Due)
+	t.data.logs[l.ID] = l
+	return nil
+}
+
+func (t *tx) LastResult(ctx context.Context, cardID uuid.UUID) (string, error) {
+	if err := t.check(ctx); err != nil {
+		return "", err
+	}
+	var last store.ReviewLog
+	for _, l := range t.data.logs {
+		if l.CardID == cardID && !l.ReviewedAt.Before(last.ReviewedAt) {
+			last = l
+		}
+	}
+	return last.Result, nil
+}
+
+func (t *tx) SearchWords(ctx context.Context, userID uuid.UUID, q store.WordQuery, limit int) ([]store.WordCard, int, error) {
+	if err := t.check(ctx); err != nil {
+		return nil, 0, err
+	}
+	if store.HasNUL(append([]string{q.Surface, q.Meaning}, q.Readings...)...) {
+		return nil, 0, t.fail(store.ErrInvalidText)
+	}
+	type hit struct {
+		wc    store.WordCard
+		exact bool
+	}
+	var hits []hit
+	total := 0
+	for _, w := range t.data.words {
+		if w.UserID != userID {
+			continue
+		}
+		total++
+		exact := (q.Surface != "" && w.SurfaceNorm == q.Surface) || slices.Contains(q.Readings, w.ReadingNorm)
+		meaning := q.Meaning != "" && strings.Contains(strings.ToLower(w.Meaning), strings.ToLower(q.Meaning))
+		if !exact && !meaning {
+			continue
+		}
+		for _, c := range t.data.cards {
+			if c.WordID == w.ID {
+				hits = append(hits, hit{store.WordCard{Word: w, Card: c}, exact})
+			}
+		}
+	}
+	slices.SortFunc(hits, func(a, b hit) int {
+		if a.exact != b.exact {
+			if a.exact {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a.wc.Word.Surface, b.wc.Word.Surface)
+	})
+	out := make([]store.WordCard, 0, min(len(hits), max(limit, 0)))
+	for _, h := range hits[:min(len(hits), max(limit, 0))] {
+		out = append(out, h.wc)
+	}
+	return out, total, nil
 }

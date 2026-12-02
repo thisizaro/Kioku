@@ -7,7 +7,7 @@ Live checklist. Agents update the Status block and tick tasks as they finish the
 | | |
 |---|---|
 | Current milestone | M1 Core memory |
-| Current task | T1.6 Sessions and streaks (session storage committed with T1.3; services next) |
+| Current task | T1.8 Context bundle and formatting |
 | Current branch | `m1-core-memory` |
 | Last green `make check` | 2026-12-02 05:32 IST, with `make test-integration`, on the tree of the next commit |
 | Last updated | 2026-12-02 05:32 IST, T1.2 done |
@@ -99,6 +99,7 @@ Architect review (changes required, all adopted; DEC-0026 to DEC-0030). These ov
 Carried over from the M0 reviews:
 
 - T1.1: `internal/clock` replaces `time.Now` in `httpserver` and `mcpserver`; the `tool_call` wrapper logs tool errors at ERROR.
+- T1.9: no test reads back review_logs.mode, so a wrong default mode would pass; add one with the end_session e2e tests.
 - T1.3: `/readyz` shares the pool of 5, so it fails when the pool is merely busy: cache it or allow one ping at a time. Reject bodies that arrive while 5 calls wait, or size the rate limit for it.
 - T1.7: in exec mode a `time.Time` sent to `::date` silently stores the previous day: send `domain.Date` as a string, with a test per query.
 - Maintainer: Makefile `migrate-up` help omits `DATABASE_URL_DIRECT`, which wins when both are set.
@@ -110,8 +111,8 @@ Carried over from the M0 reviews:
 - [x] T1.3 Tokens and users: security and QA findings fixed (rate limit bypass, label binding, stdout), their tests kept; README steps run on the binary (DEC-0035). The same commit carries the T1.6 session storage
 - [x] T1.4 Time and normalisation: QA found 6 bugs, all fixed with its tests; fuzzed; 100% coverage (DEC-0033). Done before T1.3, which depends on neither
 - [x] T1.5 SRS core: interval sequence from 9.3 reproduced; same schedule in every zone; QA found 6 edge bugs, fixed with its tests (DEC-0034)
-- [ ] T1.6 Sessions and streaks
-- [ ] T1.7 Words and reviews
+- [x] T1.6 Sessions and streaks: QA found 3 bugs (retry closing an older lesson, stale id revived, rounding), fixed with its tests; runs on both stores (DEC-0036). Committed together with T1.7, which shares its store files
+- [x] T1.7 Words and reviews: QA found 5 defects (NUL, foreign card, merged repeats, Latin words, empty review word), fixed with its tests; concurrent reviews checked on Postgres (DEC-0037)
 - [ ] T1.8 Context bundle and formatting
 - [ ] T1.9 MCP tools (start_session, add_words, record_reviews, search_words, end_session)
 - [ ] T1.10 Instructions v1 and contract golden

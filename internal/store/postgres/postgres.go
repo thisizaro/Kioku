@@ -3,9 +3,11 @@ package postgres
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -287,7 +289,7 @@ func (t tx) OpenSessionsIdleSince(ctx context.Context, userID uuid.UUID, before 
 func (t tx) PracticeDays(ctx context.Context, userID uuid.UUID) ([]domain.Date, error) {
 	rows, err := t.Query(ctx, `SELECT DISTINCT s.local_date::text FROM sessions s
 		WHERE s.user_id = $1 AND (
-			CASE WHEN s.status = 'open' THEN floor(extract(epoch FROM s.last_activity_at - s.started_at) / 60)
+			CASE WHEN s.status = 'open' THEN ceil(extract(epoch FROM s.last_activity_at - s.started_at) / 60)
 			     ELSE coalesce(s.minutes, 0) END >= $2
 			OR (SELECT count(*) FROM review_logs r WHERE r.user_id = $1 AND r.session_id = s.id) >= $3
 			OR (SELECT count(*) FROM words w WHERE w.user_id = $1 AND w.first_session_id = s.id) >= $4)
@@ -310,4 +312,173 @@ func nullInt(n int) *int {
 		return nil
 	}
 	return &n
+}
+
+const wordColumns = `w.id, w.user_id, w.surface, w.surface_norm, w.reading, w.reading_norm, w.meaning,
+	coalesce(w.part_of_speech, ''), coalesce(w.example_ja, ''), coalesce(w.example_en, ''), w.tags::text, w.source,
+	w.encounters, w.first_session_id, w.created_at, w.updated_at`
+
+const cardColumns = `c.id, c.user_id, c.word_id, c.due, c.stability, c.difficulty, c.scheduled_days, c.reps,
+	c.lapses, c.state, c.last_review, c.remaining_steps`
+
+type scanner interface{ Scan(dest ...any) error }
+
+func scanWord(row scanner, extra ...any) (store.Word, error) {
+	var w store.Word
+	var tags string
+	var first *uuid.UUID
+	dest := append([]any{&w.ID, &w.UserID, &w.Surface, &w.SurfaceNorm, &w.Reading, &w.ReadingNorm, &w.Meaning,
+		&w.PartOfSpeech, &w.ExampleJA, &w.ExampleEN, &tags, &w.Source, &w.Encounters, &first, &w.CreatedAt, &w.UpdatedAt}, extra...)
+	if err := row.Scan(dest...); err != nil {
+		return store.Word{}, err
+	}
+	if err := json.Unmarshal([]byte(tags), &w.Tags); err != nil {
+		return store.Word{}, fmt.Errorf("word tags: %w", err)
+	}
+	if first != nil {
+		w.FirstSessionID = *first
+	}
+	w.CreatedAt, w.UpdatedAt = w.CreatedAt.UTC(), w.UpdatedAt.UTC()
+	return w, nil
+}
+
+func cardDest(c *store.Card, last **time.Time) []any {
+	return []any{&c.ID, &c.UserID, &c.WordID, &c.Due, &c.Stability, &c.Difficulty, &c.ScheduledDays, &c.Reps,
+		&c.Lapses, &c.State, last, &c.RemainingSteps}
+}
+
+func (t tx) UpsertWord(ctx context.Context, w store.Word, lessonStart time.Time) (store.Word, bool, error) {
+	if store.HasNUL(append([]string{w.Surface, w.SurfaceNorm, w.Reading, w.ReadingNorm, w.Meaning, w.PartOfSpeech, w.ExampleJA, w.ExampleEN}, w.Tags...)...) {
+		return store.Word{}, false, store.ErrInvalidText
+	}
+	if w.Tags == nil {
+		w.Tags = []string{}
+	}
+	tags, err := json.Marshal(w.Tags)
+	if err != nil {
+		return store.Word{}, false, fmt.Errorf("word tags: %w", err)
+	}
+	var inserted bool
+	got, err := scanWord(t.QueryRow(ctx, `INSERT INTO words AS w (id, user_id, surface, surface_norm, reading, reading_norm,
+			meaning, part_of_speech, example_ja, example_en, tags, source, encounters, first_session_id, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, $13, $14, $15, $16)
+		ON CONFLICT (user_id, surface_norm) DO UPDATE SET
+			encounters = w.encounters + CASE WHEN w.first_session_id IS DISTINCT FROM EXCLUDED.first_session_id
+				AND w.updated_at < $17 THEN 1 ELSE 0 END,
+			part_of_speech = coalesce(w.part_of_speech, EXCLUDED.part_of_speech),
+			example_ja = coalesce(w.example_ja, EXCLUDED.example_ja),
+			example_en = coalesce(w.example_en, EXCLUDED.example_en),
+			updated_at = EXCLUDED.updated_at
+		RETURNING `+wordColumns+`, (xmax = 0)`,
+		w.ID, w.UserID, w.Surface, w.SurfaceNorm, w.Reading, w.ReadingNorm, w.Meaning, nullStr(w.PartOfSpeech),
+		nullStr(w.ExampleJA), nullStr(w.ExampleEN), string(tags), w.Source, w.Encounters, nullUUID(w.FirstSessionID),
+		w.CreatedAt, w.UpdatedAt, lessonStart), &inserted)
+	if err != nil {
+		return store.Word{}, false, wrap("upsert word", err)
+	}
+	return got, inserted, nil
+}
+
+func (t tx) CreateCard(ctx context.Context, c store.Card) error {
+	tag, err := t.Exec(ctx, `INSERT INTO cards (id, user_id, word_id, due, stability, difficulty, scheduled_days, reps,
+			lapses, state, last_review, remaining_steps)
+		SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12 FROM words WHERE id = $3 AND user_id = $2`,
+		c.ID, c.UserID, c.WordID, c.Due, c.Stability, c.Difficulty, c.ScheduledDays, c.Reps, c.Lapses, c.State,
+		nullTime(c.LastReview), c.RemainingSteps)
+	if err == nil && tag.RowsAffected() == 0 {
+		return fmt.Errorf("create card: %w", store.ErrNotFound) // the word is missing or another user's
+	}
+	return wrap("create card", err)
+}
+
+func (t tx) WordCard(ctx context.Context, userID uuid.UUID, surfaceNorm string) (store.WordCard, error) {
+	var wc store.WordCard
+	var last *time.Time
+	w, err := scanWord(t.QueryRow(ctx, `SELECT `+wordColumns+`, `+cardColumns+`
+		FROM words w JOIN cards c ON c.word_id = w.id
+		WHERE w.user_id = $1 AND w.surface_norm = $2 FOR UPDATE OF c`, userID, surfaceNorm), cardDest(&wc.Card, &last)...)
+	if err != nil {
+		return store.WordCard{}, wrap("find word", err)
+	}
+	wc.Word = w
+	wc.Card.Due, wc.Card.LastReview = wc.Card.Due.UTC(), fromNull(last)
+	return wc, nil
+}
+
+func (t tx) UpdateCard(ctx context.Context, c store.Card) error {
+	_, err := t.Exec(ctx, `UPDATE cards SET due = $2, stability = $3, difficulty = $4, scheduled_days = $5, reps = $6,
+		lapses = $7, state = $8, last_review = $9, remaining_steps = $10 WHERE id = $1`,
+		c.ID, c.Due, c.Stability, c.Difficulty, c.ScheduledDays, c.Reps, c.Lapses, c.State, nullTime(c.LastReview), c.RemainingSteps)
+	return wrap("update card", err)
+}
+
+func (t tx) CreateReviewLog(ctx context.Context, l store.ReviewLog) error {
+	_, err := t.Exec(ctx, `INSERT INTO review_logs (id, user_id, card_id, session_id, result, mode, rating, note,
+			reviewed_at, state, due, stability, difficulty, scheduled_days, remaining_steps)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+		l.ID, l.UserID, l.CardID, nullUUID(l.SessionID), l.Result, l.Mode, l.Rating, nullStr(l.Note), l.ReviewedAt,
+		l.State, l.Due, l.Stability, l.Difficulty, l.ScheduledDays, l.RemainingSteps)
+	return wrap("record review", err)
+}
+
+func (t tx) LastResult(ctx context.Context, cardID uuid.UUID) (string, error) {
+	var r string
+	err := t.QueryRow(ctx, `SELECT result FROM review_logs WHERE card_id = $1 ORDER BY reviewed_at DESC LIMIT 1`, cardID).Scan(&r)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return r, wrap("last result", err)
+}
+
+func (t tx) SearchWords(ctx context.Context, userID uuid.UUID, q store.WordQuery, limit int) ([]store.WordCard, int, error) {
+	if store.HasNUL(append([]string{q.Surface, q.Meaning}, q.Readings...)...) {
+		return nil, 0, store.ErrInvalidText
+	}
+	var total int
+	if err := t.QueryRow(ctx, `SELECT count(*) FROM words WHERE user_id = $1`, userID).Scan(&total); err != nil {
+		return nil, 0, wrap("count words", err)
+	}
+	rows, err := t.Query(ctx, `SELECT `+wordColumns+`, `+cardColumns+`
+		FROM words w JOIN cards c ON c.word_id = w.id
+		WHERE w.user_id = $1 AND ((w.surface_norm = $2 AND $2 <> '') OR w.reading_norm = ANY($3::text[])
+			OR ($4 <> '' AND w.meaning ILIKE '%' || $4 || '%' ESCAPE '\'))
+		ORDER BY (w.surface_norm = $2 OR w.reading_norm = ANY($3::text[])) DESC, w.surface COLLATE "C"
+		LIMIT $5`, userID, q.Surface, nonNil(q.Readings), escapeLike(q.Meaning), max(limit, 0))
+	if err != nil {
+		return nil, 0, wrap("search words", err)
+	}
+	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (store.WordCard, error) {
+		var wc store.WordCard
+		var last *time.Time
+		w, err := scanWord(r, cardDest(&wc.Card, &last)...)
+		wc.Word, wc.Card.Due, wc.Card.LastReview = w, wc.Card.Due.UTC(), fromNull(last)
+		return wc, err
+	})
+	return out, total, wrap("search words", err)
+}
+
+// escapeLike makes % and _ match themselves in ILIKE.
+func escapeLike(s string) string {
+	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s)
+}
+
+func nullStr(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}
+
+func nullUUID(id uuid.UUID) *uuid.UUID {
+	if id == uuid.Nil {
+		return nil
+	}
+	return &id
+}
+
+func nonNil(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
 }

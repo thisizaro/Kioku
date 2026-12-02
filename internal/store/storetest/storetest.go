@@ -25,33 +25,38 @@ func NewUser(name string) store.User {
 // Run checks one implementation. open returns a migrated, usable store.
 func Run(t *testing.T, open func(t *testing.T) store.DB) {
 	for name, f := range map[string]func(*testing.T, store.DB){
-		"round trip":                       roundTrip,
-		"unknown user":                     unknownUser,
-		"duplicate user":                   duplicateUser,
-		"rollback":                         rollback,
-		"rollback on panic":                rollbackOnPanic,
-		"savepoint rollback":               savepointRollback,
-		"savepoint keeps":                  savepointKeeps,
-		"constraint in savepoint":          constraintInSavepoint,
-		"writes serialise":                 writesSerialise,
-		"swallowed duplicate":              swallowedDuplicate,
-		"cancelled inside":                 cancelledInside,
-		"swallowed duplicate in savepoint": swallowedInSavepoint,
-		"panic in savepoint":               panicInSavepoint,
-		"cancelled statement":              cancelledStatement,
-		"tx used after its end":            usedAfterEnd,
-		"microseconds":                     microseconds,
-		"tokens":                           tokens,
-		"token touch":                      tokenTouch,
-		"token needs its user":             tokenNeedsUser,
-		"duplicate token hash":             duplicateTokenHash,
-		"profile":                          profile,
-		"sessions":                         sessions,
-		"session belongs to its user":      sessionScope,
-		"idle sessions":                    idleSessions,
-		"practice days":                    practiceDays,
-		"updates of unknown rows":          unknownUpdates,
-		"cancelled context":                cancelledContext,
+		"round trip":                        roundTrip,
+		"unknown user":                      unknownUser,
+		"duplicate user":                    duplicateUser,
+		"rollback":                          rollback,
+		"rollback on panic":                 rollbackOnPanic,
+		"savepoint rollback":                savepointRollback,
+		"savepoint keeps":                   savepointKeeps,
+		"constraint in savepoint":           constraintInSavepoint,
+		"writes serialise":                  writesSerialise,
+		"swallowed duplicate":               swallowedDuplicate,
+		"cancelled inside":                  cancelledInside,
+		"swallowed duplicate in savepoint":  swallowedInSavepoint,
+		"panic in savepoint":                panicInSavepoint,
+		"cancelled statement":               cancelledStatement,
+		"tx used after its end":             usedAfterEnd,
+		"microseconds":                      microseconds,
+		"tokens":                            tokens,
+		"token touch":                       tokenTouch,
+		"token needs its user":              tokenNeedsUser,
+		"duplicate token hash":              duplicateTokenHash,
+		"profile":                           profile,
+		"sessions":                          sessions,
+		"session belongs to its user":       sessionScope,
+		"idle sessions":                     idleSessions,
+		"practice days":                     practiceDays,
+		"updates of unknown rows":           unknownUpdates,
+		"word upsert":                       wordUpsert,
+		"word needs its user":               wordNeedsUser,
+		"cards and reviews":                 cardsAndReviews,
+		"search":                            search,
+		"practice day by reviews and words": practiceByWork,
+		"cancelled context":                 cancelledContext,
 	} {
 		t.Run(name, func(t *testing.T) { f(t, open(t)) })
 	}
@@ -668,5 +673,216 @@ func unknownUpdates(t *testing.T, db store.DB) {
 			}
 		}
 		return nil
+	})
+}
+
+// NewWord returns a word for the user, with the normalised fields set to the given key.
+func NewWord(userID uuid.UUID, key, meaning string, session uuid.UUID) store.Word {
+	return store.Word{ID: uuid.New(), UserID: userID, Surface: key, SurfaceNorm: key, Reading: key, ReadingNorm: key,
+		Meaning: meaning, Source: "conversation", Encounters: 1, FirstSessionID: session, CreatedAt: at, UpdatedAt: at, Tags: []string{}}
+}
+
+func withSession(t *testing.T, db store.DB, u store.User, start time.Time) store.Session {
+	t.Helper()
+	s := NewSession(u.ID, start, day)
+	inTx(t, db, func(ctx context.Context, tx store.Tx) error { return tx.CreateSession(ctx, s) })
+	return s
+}
+
+func upsert(t *testing.T, db store.DB, w store.Word, lessonStart time.Time) (store.Word, bool) {
+	t.Helper()
+	var got store.Word
+	var inserted bool
+	inTx(t, db, func(ctx context.Context, tx store.Tx) error {
+		var err error
+		got, inserted, err = tx.UpsertWord(ctx, w, lessonStart)
+		return err
+	})
+	return got, inserted
+}
+
+func wordUpsert(t *testing.T, db store.DB) {
+	u := withUser(t, db)
+	s1, s2 := withSession(t, db, u, at), withSession(t, db, u, at.Add(24*time.Hour))
+	w := NewWord(u.ID, "探す", "to look for", s1.ID)
+	w.Tags = []string{"verb", "ナルト"}
+	got, inserted := upsert(t, db, w, s1.StartedAt)
+	if !inserted || got.ID != w.ID || got.Encounters != 1 || !slices.Equal(got.Tags, w.Tags) || got.ExampleJA != "" {
+		t.Fatalf("insert: %+v %v", got, inserted)
+	}
+	same := NewWord(u.ID, "探す", "another meaning", s1.ID)
+	same.ExampleJA, same.UpdatedAt = "鍵を探す。", at.Add(time.Minute)
+	got, inserted = upsert(t, db, same, s1.StartedAt)
+	if inserted || got.ID != w.ID || got.Encounters != 1 || got.Meaning != "to look for" || got.ExampleJA != "鍵を探す。" {
+		t.Errorf("same lesson again: %+v %v", got, inserted)
+	}
+	later := NewWord(u.ID, "探す", "x", s2.ID)
+	later.ExampleJA, later.PartOfSpeech, later.UpdatedAt = "other", "verb", s2.StartedAt.Add(time.Minute)
+	got, _ = upsert(t, db, later, s2.StartedAt)
+	if got.Encounters != 2 || got.ExampleJA != "鍵を探す。" || got.PartOfSpeech != "verb" {
+		t.Errorf("next lesson: %+v", got)
+	}
+	later.UpdatedAt = later.UpdatedAt.Add(time.Minute)
+	if got, _ = upsert(t, db, later, s2.StartedAt); got.Encounters != 2 {
+		t.Errorf("repeat in the next lesson: %d", got.Encounters)
+	}
+}
+
+func wordNeedsUser(t *testing.T, db store.DB) {
+	err := db.InTx(context.Background(), func(ctx context.Context, tx store.Tx) error {
+		_, _, err := tx.UpsertWord(ctx, NewWord(uuid.New(), "x", "x", uuid.Nil), at)
+		return err
+	})
+	if !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("%v", err)
+	}
+}
+
+func cardsAndReviews(t *testing.T, db store.DB) {
+	u, other := withUser(t, db), withUser(t, db)
+	s := withSession(t, db, u, at)
+	w, _ := upsert(t, db, NewWord(u.ID, "探す", "to look for", s.ID), at)
+	card := store.Card{ID: uuid.New(), UserID: u.ID, WordID: w.ID, Due: at.Add(24 * time.Hour)}
+	inTx(t, db, func(ctx context.Context, tx store.Tx) error { return tx.CreateCard(ctx, card) })
+	inTx(t, db, func(ctx context.Context, tx store.Tx) error {
+		got, err := tx.WordCard(ctx, u.ID, "探す")
+		if err != nil {
+			return err
+		}
+		if got.Card != card || got.Word.ID != w.ID {
+			t.Errorf("got %+v", got)
+		}
+		if _, err := tx.WordCard(ctx, other.ID, "探す"); !errors.Is(err, store.ErrNotFound) {
+			t.Errorf("another user's word: %v", err)
+		}
+		if r, err := tx.LastResult(ctx, card.ID); err != nil || r != "" {
+			t.Errorf("before any review: %q %v", r, err)
+		}
+		card.Due, card.Stability, card.ScheduledDays, card.Reps, card.State, card.LastReview = at.Add(72*time.Hour), 2.3, 3, 1, 2, at
+		if err := tx.UpdateCard(ctx, card); err != nil {
+			return err
+		}
+		log := store.ReviewLog{ID: uuid.New(), UserID: u.ID, CardID: card.ID, SessionID: s.ID, Result: "recalled",
+			Mode: "production", Rating: 3, ReviewedAt: at, State: 2, Due: card.Due, Stability: 2.3, ScheduledDays: 3}
+		if err := tx.CreateReviewLog(ctx, log); err != nil {
+			return err
+		}
+		again := log
+		again.ID, again.Result = uuid.New(), "failed"
+		err = tx.Savepoint(ctx, func(tx store.Tx) error { return tx.CreateReviewLog(ctx, again) })
+		if !errors.Is(err, store.ErrDuplicate) {
+			t.Errorf("second review in the session: %v", err)
+		}
+		if r, err := tx.LastResult(ctx, card.ID); err != nil || r != "recalled" {
+			t.Errorf("last result %q %v", r, err)
+		}
+		return nil
+	})
+	inTx(t, db, func(ctx context.Context, tx store.Tx) error {
+		got, err := tx.WordCard(ctx, u.ID, "探す")
+		if err != nil || got.Card != card {
+			t.Errorf("after update %+v %v", got.Card, err)
+		}
+		return nil
+	})
+}
+
+func search(t *testing.T, db store.DB) {
+	u, other := withUser(t, db), withUser(t, db)
+	s := withSession(t, db, u, at)
+	words := []store.Word{
+		NewWord(u.ID, "食べる", "to eat", s.ID),
+		NewWord(u.ID, "食べ物", "food, something to eat", s.ID),
+		NewWord(u.ID, "百%", "100% sure_x", s.ID),
+		NewWord(u.ID, "探す", "to look for", s.ID),
+	}
+	words[0].ReadingNorm, words[1].ReadingNorm = "たべる", "たべもの"
+	for _, w := range append(words, NewWord(other.ID, "食べる", "to eat", uuid.Nil)) {
+		if w.UserID == other.ID {
+			inTx(t, db, func(ctx context.Context, tx store.Tx) error {
+				_, _, err := tx.UpsertWord(ctx, w, at)
+				return err
+			})
+			continue
+		}
+		got, _ := upsert(t, db, w, at)
+		inTx(t, db, func(ctx context.Context, tx store.Tx) error {
+			return tx.CreateCard(ctx, store.Card{ID: uuid.New(), UserID: u.ID, WordID: got.ID, Due: at})
+		})
+	}
+	find := func(q store.WordQuery, limit int) ([]string, int) {
+		var names []string
+		var total int
+		inTx(t, db, func(ctx context.Context, tx store.Tx) error {
+			found, n, err := tx.SearchWords(ctx, u.ID, q, limit)
+			for _, f := range found {
+				names = append(names, f.Word.Surface)
+			}
+			total = n
+			return err
+		})
+		return names, total
+	}
+	for name, c := range map[string]struct {
+		q     store.WordQuery
+		limit int
+		want  []string
+	}{
+		"surface":              {store.WordQuery{Surface: "食べる"}, 8, []string{"食べる"}},
+		"reading":              {store.WordQuery{Readings: []string{"たべる", "nothing"}}, 8, []string{"食べる"}},
+		"meaning, exact first": {store.WordQuery{Meaning: "to eat", Readings: []string{"たべもの"}}, 8, []string{"食べ物", "食べる"}},
+		"meaning case":         {store.WordQuery{Meaning: "EAT"}, 8, []string{"食べる", "食べ物"}},
+		"percent literal":      {store.WordQuery{Meaning: "%"}, 8, []string{"百%"}},
+		"underscore literal":   {store.WordQuery{Meaning: "e_x"}, 8, []string{"百%"}},
+		"no wildcard":          {store.WordQuery{Meaning: "to_eat"}, 8, nil},
+		"limit":                {store.WordQuery{Meaning: "o"}, 2, []string{"探す", "食べる"}},
+		"empty":                {store.WordQuery{}, 8, nil},
+	} {
+		got, total := find(c.q, c.limit)
+		if !slices.Equal(got, c.want) || total != 4 {
+			t.Errorf("%s: %v (total %d), want %v", name, got, total, c.want)
+		}
+	}
+}
+
+// A session counts with 3 reviews or 1 new word, even if it was short.
+func practiceByWork(t *testing.T, db store.DB) {
+	u := withUser(t, db)
+	reviews, word, neither := NewSession(u.ID, at, day.AddDays(-2)), NewSession(u.ID, at, day.AddDays(-1)), NewSession(u.ID, at, day)
+	inTx(t, db, func(ctx context.Context, tx store.Tx) error {
+		for _, s := range []store.Session{reviews, word, neither} {
+			if err := tx.CreateSession(ctx, s); err != nil {
+				return err
+			}
+			if err := tx.EndSession(ctx, s.ID, store.SessionClosed, at.Add(time.Minute), 1); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	for i, key := range []string{"一", "二", "三", "四"} {
+		session := neither.ID // the reviews session must count by its reviews alone
+		if i == 3 {
+			session = word.ID
+		}
+		w, _ := upsert(t, db, NewWord(u.ID, key, key, session), at)
+		inTx(t, db, func(ctx context.Context, tx store.Tx) error {
+			c := store.Card{ID: uuid.New(), UserID: u.ID, WordID: w.ID, Due: at}
+			if err := tx.CreateCard(ctx, c); err != nil {
+				return err
+			}
+			if i == 3 {
+				return nil
+			}
+			return tx.CreateReviewLog(ctx, store.ReviewLog{ID: uuid.New(), UserID: u.ID, CardID: c.ID, SessionID: reviews.ID,
+				Result: "recalled", Mode: "production", Rating: 3, ReviewedAt: at, Due: at})
+		})
+	}
+	inTx(t, db, func(ctx context.Context, tx store.Tx) error {
+		got, err := tx.PracticeDays(ctx, u.ID)
+		if want := []domain.Date{day.AddDays(-2), day.AddDays(-1), day}; !slices.Equal(got, want) {
+			t.Errorf("got %v, want %v", got, want)
+		}
+		return err
 	})
 }
