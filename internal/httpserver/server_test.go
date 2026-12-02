@@ -353,3 +353,40 @@ func TestRequestDurationComesFromTheClock(t *testing.T) {
 		t.Errorf("logs %s", logs.String())
 	}
 }
+
+func TestReadyz(t *testing.T) {
+	never := func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }
+	for name, c := range map[string]struct {
+		ready func(context.Context) error
+		code  int
+	}{
+		"ready":       {func(context.Context) error { return nil }, 200},
+		"failing":     {func(context.Context) error { return errors.New("password=" + token) }, 503},
+		"hanging":     {never, 503},
+		"no database": {nil, 503},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var logs bytes.Buffer
+			h := New(Options{AllowedHosts: []string{"localhost"}, Ready: c.ready, ReadyTimeout: 30 * time.Millisecond,
+				MCP: mcpserver.New("t", clock.Real{}, slog.New(slog.DiscardHandler)), Logger: logging.New(&logs, slog.LevelInfo), Clock: clock.Real{}})
+			w := request(h, "GET", "localhost", "/readyz", "")
+			if w.Code != c.code || strings.Contains(w.Body.String()+logs.String(), token) {
+				t.Errorf("%d %q %s", w.Code, w.Body, logs.String())
+			}
+			if !strings.Contains(logs.String(), `"route":"readyz"`) {
+				t.Errorf("logs %s", logs.String())
+			}
+		})
+	}
+}
+
+func TestReadyzDefaultTimeout(t *testing.T) {
+	var left time.Duration
+	l := slog.New(slog.DiscardHandler)
+	h := New(Options{AllowedHosts: []string{"localhost"}, Logger: l, Clock: clock.Real{}, MCP: mcpserver.New("t", clock.Real{}, l),
+		Ready: func(ctx context.Context) error { d, _ := ctx.Deadline(); left = time.Until(d); return nil }})
+	request(h, "GET", "localhost", "/readyz", "")
+	if left <= time.Second || left > 2*time.Second {
+		t.Errorf("deadline in %v, want 2s", left)
+	}
+}

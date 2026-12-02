@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -22,6 +24,7 @@ type Config struct {
 	AllowedHosts    []string
 	LogLevel        slog.Level
 	ShutdownTimeout time.Duration
+	DatabaseURL     string // pooled connection string
 	// SpikeToken guards the M0 endpoint. Per-user tokens replace it in T1.3.
 	SpikeToken string
 }
@@ -80,9 +83,20 @@ func Load(getenv func(string) string) (Config, error) {
 	if t := c.SpikeToken; t != "" && (len(t) < minSecretLen || strings.Trim(t, tokenAlphabet) != "") {
 		errs = append(errs, fmt.Errorf("SPIKE_TOKEN needs at least %d characters from A-Z a-z 0-9 - _ (check for a trailing newline)", minSecretLen))
 	}
+	c.DatabaseURL = getenv("DATABASE_URL")
+	for _, name := range []string{"DATABASE_URL", "DATABASE_URL_DIRECT"} {
+		if v := getenv(name); v != "" {
+			if _, _, err := parseDatabaseURL(name, v); err != nil {
+				errs = append(errs, err)
+			}
+		}
+	}
 	if c.Env == "production" {
 		if len(c.AllowedHosts) == 0 {
 			errs = append(errs, errors.New("ALLOWED_HOSTS is required in production"))
+		}
+		if c.DatabaseURL == "" {
+			errs = append(errs, errors.New("DATABASE_URL is required in production"))
 		}
 		if c.SpikeToken == "" {
 			errs = append(errs, errors.New("SPIKE_TOKEN is required in production"))
@@ -91,4 +105,57 @@ func Load(getenv func(string) string) (Config, error) {
 		c.AllowedHosts = []string{"localhost", "127.0.0.1"}
 	}
 	return c, errors.Join(errs...)
+}
+
+// MigrationURL is the database URL for migrations: the direct one if set. A pooled endpoint
+// is refused because the migration lock needs a real session. Nothing else is required.
+func MigrationURL(getenv func(string) string) (string, error) {
+	for _, name := range []string{"DATABASE_URL_DIRECT", "DATABASE_URL"} {
+		v := getenv(name)
+		if v == "" {
+			continue
+		}
+		host, _, err := parseDatabaseURL(name, v)
+		if err != nil {
+			return "", err
+		}
+		if first, _, _ := strings.Cut(host, "."); strings.HasSuffix(first, "-pooler") {
+			return "", errors.New("migrations need the direct connection string: set DATABASE_URL_DIRECT")
+		}
+		return v, nil
+	}
+	return "", errors.New("DATABASE_URL is not set")
+}
+
+// IsLocal reports whether a database URL names this machine or a container beside it.
+func IsLocal(databaseURL string) bool {
+	_, local, err := parseDatabaseURL("", databaseURL)
+	return err == nil && local
+}
+
+// parseDatabaseURL checks a connection string without ever quoting it. Remote databases need
+// TLS; a host without a dot is a container or machine on the local network.
+func parseDatabaseURL(name, v string) (host string, local bool, err error) {
+	u, parseErr := url.Parse(v)
+	if parseErr != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") || u.Hostname() == "" {
+		return "", false, fmt.Errorf("%s must look like postgres://user:password@host/database", name)
+	}
+	q := u.Query()
+	if strings.ContainsAny(u.Host, ",") || strings.Count(u.Path, "/") > 1 || strings.Contains(u.Path, "@") || q.Has("host") || q.Has("hostaddr") {
+		return "", false, fmt.Errorf("%s must name one host, with special characters in the password percent-encoded", name)
+	}
+	host = u.Hostname()
+	if ip := net.ParseIP(host); ip != nil {
+		local = ip.IsLoopback()
+	} else {
+		local = !strings.Contains(host, ".")
+	}
+	switch q.Get("sslmode") {
+	case "require", "verify-ca", "verify-full":
+	default:
+		if !local {
+			return "", false, fmt.Errorf("%s needs sslmode=require or stronger for a remote database", name)
+		}
+	}
+	return host, local, nil
 }

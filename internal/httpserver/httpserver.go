@@ -2,6 +2,7 @@
 package httpserver
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -23,6 +24,7 @@ import (
 const (
 	maxBodyBytes = 256 << 10
 	routeHealth  = "GET /healthz"
+	routeReady   = "GET /readyz"
 	routeMCP     = "/mcp/u/{token}"
 )
 
@@ -33,6 +35,9 @@ type Options struct {
 	MCP          *mcp.Server
 	Logger       *slog.Logger
 	Clock        clock.Clock
+	// Ready checks what the server depends on; nil means it is not ready.
+	Ready        func(context.Context) error
+	ReadyTimeout time.Duration // default 2s
 }
 
 // New returns the complete handler.
@@ -43,6 +48,15 @@ func New(o Options) http.Handler {
 	)
 	mux := http.NewServeMux()
 	mux.HandleFunc(routeHealth, func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, `{"ok":true}`)
+	})
+	mux.HandleFunc(routeReady, func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), cmp.Or(o.ReadyTimeout, 2*time.Second))
+		defer cancel()
+		if o.Ready == nil || o.Ready(ctx) != nil { // the error can name hosts and users: not logged
+			writeJSON(w, http.StatusServiceUnavailable, `{"ok":false}`)
+			return
+		}
 		writeJSON(w, http.StatusOK, `{"ok":true}`)
 	})
 	mux.HandleFunc(routeMCP, func(w http.ResponseWriter, r *http.Request) {
@@ -138,6 +152,8 @@ func routeLabel(pattern string) string {
 	switch pattern {
 	case routeHealth:
 		return "healthz"
+	case routeReady:
+		return "readyz"
 	case routeMCP:
 		return "mcp"
 	}
