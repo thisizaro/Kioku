@@ -20,6 +20,7 @@ type ProfilePatch struct {
 	TeachingNotesAppend, TeachingNotesReplace *string
 	Romaji                                    *bool
 	InterestsAdd, InterestsRemove, QuirksAdd  []string
+	QuirksRemove                              []string
 	ReviewCapText, ReviewCapVoice             *int
 }
 
@@ -132,7 +133,7 @@ func (patch ProfilePatch) check() error {
 		textField("teaching_notes_append", patch.TeachingNotesAppend, 1, MaxNoteAppend),
 		textField("teaching_notes_replace", patch.TeachingNotesReplace, 0, MaxTeachingNotes),
 		listField("interests_add", patch.InterestsAdd, maxInterest), listField("interests_remove", patch.InterestsRemove, maxInterest),
-		listField("transcription_quirks_add", patch.QuirksAdd, maxQuirk))
+		listField("transcription_quirks_add", patch.QuirksAdd, maxQuirk), listField("transcription_quirks_remove", patch.QuirksRemove, maxQuirk))
 }
 
 func firstErr(errs ...error) error {
@@ -207,13 +208,19 @@ func (l *Lessons) applyProfile(ctx context.Context, tx store.Tx, user store.User
 	for _, s := range patch.InterestsRemove {
 		p.Interests = slices.DeleteFunc(p.Interests, func(x string) bool { return x == strings.TrimSpace(s) })
 	}
+	for _, s := range patch.QuirksRemove {
+		p.Quirks = slices.DeleteFunc(p.Quirks, func(x string) bool { return x == strings.TrimSpace(s) })
+	}
 	for _, s := range patch.QuirksAdd {
 		if s = strings.TrimSpace(s); !slices.Contains(p.Quirks, s) {
 			p.Quirks = append(p.Quirks, s)
 		}
 	}
-	if len(p.Interests) > maxListItems || len(p.Quirks) > maxListItems {
-		return user, store.Profile{}, bad("interests_add", fmt.Sprintf("a learner keeps at most %d interests and %d quirks; remove some first", maxListItems, maxListItems))
+	if len(p.Interests) > maxListItems {
+		return user, store.Profile{}, bad("interests_add", fmt.Sprintf("a learner keeps at most %d interests; remove some with interests_remove first", maxListItems))
+	}
+	if len(p.Quirks) > maxListItems {
+		return user, store.Profile{}, bad("transcription_quirks_add", fmt.Sprintf("a learner keeps at most %d quirks; remove some with transcription_quirks_remove first", maxListItems))
 	}
 	if patch.ReviewCapText != nil {
 		p.ReviewCapText = *patch.ReviewCapText

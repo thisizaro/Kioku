@@ -65,8 +65,46 @@ type Session struct {
 	LastActivityAt time.Time
 	EndedAt        time.Time // zero while open
 	LocalDate      domain.Date
-	Minutes        int // 0 while open
+	Minutes        int       // 0 while open
+	PlanUnitID     uuid.UUID // the course unit current when the lesson started; written, not read back
 }
+
+// Plan is a multi-week course plan.
+type Plan struct {
+	ID        uuid.UUID
+	UserID    uuid.UUID
+	Title     string
+	Goal      string
+	StartDate domain.Date
+	Status    string // active or archived
+	CreatedAt time.Time
+}
+
+// Unit is one week of a plan.
+type Unit struct {
+	ID            uuid.UUID
+	PlanID        uuid.UUID
+	Week          int
+	Situation     string
+	GrammarPoints []string
+	TargetWords   int
+	CanDo         string
+	Checkpoint    string
+	Status        string // upcoming, current or done
+	CompletedAt   time.Time
+}
+
+// SessionRow is a finished lesson with its notes.
+type SessionRow struct {
+	Session Session
+	Notes   SessionNotes
+}
+
+// ReviewTally counts graded reviews.
+type ReviewTally struct{ Count, Recalled, Hinted int }
+
+// WordTally counts words.
+type WordTally struct{ Total, AddedSince, Mature, Learning int }
 
 // SessionNotes is what end_session records about a lesson.
 type SessionNotes struct {
@@ -145,6 +183,7 @@ type Word struct {
 	Source         string
 	Encounters     int
 	FirstSessionID uuid.UUID
+	PlanUnitID     uuid.UUID // written, not read back
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
 }
@@ -294,6 +333,22 @@ type Tx interface {
 	// FocusMistakes returns up to limit active or improving patterns: active first, then the
 	// most recently seen, then the most errors (ARCHITECTURE 9.5).
 	FocusMistakes(ctx context.Context, userID uuid.UUID, limit int) ([]MistakePattern, error)
-	// PatternKeys returns up to limit keys of patterns not yet fixed, most recently seen first.
+	// PatternKeys returns up to limit pattern keys: open ones first, then fixed ones (so a
+	// relapse reuses the key), each most recently seen first.
 	PatternKeys(ctx context.Context, userID uuid.UUID, limit int) ([]string, error)
+
+	// ActivePlan returns the user's active plan and its units, by week.
+	ActivePlan(ctx context.Context, userID uuid.UUID) (Plan, []Unit, error)
+	// CreatePlan inserts a plan with its units; ErrDuplicate if the user already has an active one.
+	CreatePlan(ctx context.Context, p Plan, units []Unit) error
+	ArchivePlan(ctx context.Context, userID, planID uuid.UUID) error
+	SetUnitStatus(ctx context.Context, unitID uuid.UUID, status string, completedAt time.Time) error
+	// UnitWords counts the words introduced while the unit was current.
+	UnitWords(ctx context.Context, unitID uuid.UUID) (int, error)
+	// SessionRows returns the user's finished sessions with local dates from..to, oldest first.
+	SessionRows(ctx context.Context, userID uuid.UUID, from, to domain.Date) ([]SessionRow, error)
+	ReviewTally(ctx context.Context, userID uuid.UUID, since time.Time) (ReviewTally, error)
+	WordTally(ctx context.Context, userID uuid.UUID, since time.Time, matureStability float64) (WordTally, error)
+	// MistakeTally counts active or improving patterns, and patterns fixed and last seen since.
+	MistakeTally(ctx context.Context, userID uuid.UUID, since time.Time) (open, fixedSince int, err error)
 }

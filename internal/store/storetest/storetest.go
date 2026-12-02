@@ -65,6 +65,8 @@ func Run(t *testing.T, open func(t *testing.T) store.DB) {
 		"latest closed by end time":         latestClosed,
 		"mistakes":                          mistakes,
 		"profile and user updates":          profileUpdates,
+		"plans":                             plans,
+		"progress tallies":                  tallies,
 		"cancelled context":                 cancelledContext,
 	} {
 		t.Run(name, func(t *testing.T) { f(t, open(t)) })
@@ -1105,7 +1107,7 @@ func mistakes(t *testing.T, db store.DB) {
 			t.Errorf("update lost: %+v", focus[0])
 		}
 		all, err := tx.PatternKeys(ctx, u.ID, 20)
-		if want := []string{"active-new", "improving-recent", "active-mid", "active-old"}; err != nil || !slices.Equal(all, want) {
+		if want := []string{"active-new", "improving-recent", "active-mid", "active-old", "fixed"}; err != nil || !slices.Equal(all, want) {
 			t.Errorf("keys %v %v, want %v", all, err, want)
 		}
 		if two, _ := tx.PatternKeys(ctx, u.ID, 2); len(two) != 2 {
@@ -1161,6 +1163,132 @@ func profileUpdates(t *testing.T, db store.DB) {
 	inTx(t, db, func(ctx context.Context, tx store.Tx) error {
 		if got, err := tx.Profile(ctx, u.ID); err != nil || !reflect.DeepEqual(got, cleared) {
 			t.Errorf("clearing: %+v %v", got, err)
+		}
+		return nil
+	})
+}
+
+func newPlan(u uuid.UUID, weeks int) (store.Plan, []store.Unit) {
+	p := store.Plan{ID: uuid.New(), UserID: u, Title: "3 months", Goal: "basic conversation", StartDate: day, Status: "active", CreatedAt: at}
+	var units []store.Unit
+	for w := 1; w <= weeks; w++ {
+		status := "upcoming"
+		if w == 1 {
+			status = "current"
+		}
+		units = append(units, store.Unit{ID: uuid.New(), PlanID: p.ID, Week: w, Situation: fmt.Sprint("week ", w),
+			GrammarPoints: []string{"は", "です"}, TargetWords: 20, CanDo: "I can", Checkpoint: "chat", Status: status})
+	}
+	return p, units
+}
+
+func plans(t *testing.T, db store.DB) {
+	u := withUser(t, db)
+	p, units := newPlan(u.ID, 3)
+	inTx(t, db, func(ctx context.Context, tx store.Tx) error {
+		if _, _, err := tx.ActivePlan(ctx, u.ID); !errors.Is(err, store.ErrNotFound) {
+			t.Errorf("no plan yet: %v", err)
+		}
+		return tx.CreatePlan(ctx, p, units)
+	})
+	p2, units2 := newPlan(u.ID, 2)
+	if err := db.InTx(context.Background(), func(ctx context.Context, tx store.Tx) error { return tx.CreatePlan(ctx, p2, units2) }); !errors.Is(err, store.ErrDuplicate) {
+		t.Errorf("a second active plan: %v", err)
+	}
+	ses := NewSession(u.ID, at, day)
+	ses.PlanUnitID = units[0].ID
+	inTx(t, db, func(ctx context.Context, tx store.Tx) error {
+		if err := tx.CreateSession(ctx, ses); err != nil {
+			return err
+		}
+		w := NewWord(u.ID, "一", "one", ses.ID)
+		w.PlanUnitID = units[0].ID
+		if _, _, err := tx.UpsertWord(ctx, w, at); err != nil {
+			return err
+		}
+		if err := tx.SetUnitStatus(ctx, units[0].ID, "done", at); err != nil {
+			return err
+		}
+		return tx.SetUnitStatus(ctx, units[1].ID, "current", time.Time{})
+	})
+	inTx(t, db, func(ctx context.Context, tx store.Tx) error {
+		gotP, gotU, err := tx.ActivePlan(ctx, u.ID)
+		if err != nil || gotP.ID != p.ID || gotP.StartDate != day || len(gotU) != 3 || gotU[0].Status != "done" ||
+			!gotU[0].CompletedAt.Equal(at) || gotU[1].Status != "current" || !slices.Equal(gotU[2].GrammarPoints, []string{"は", "です"}) {
+			t.Errorf("%+v %+v %v", gotP, gotU, err)
+		}
+		if n, err := tx.UnitWords(ctx, units[0].ID); err != nil || n != 1 {
+			t.Errorf("unit words %d %v", n, err)
+		}
+		return tx.ArchivePlan(ctx, u.ID, p.ID)
+	})
+	inTx(t, db, func(ctx context.Context, tx store.Tx) error {
+		if _, _, err := tx.ActivePlan(ctx, u.ID); !errors.Is(err, store.ErrNotFound) {
+			t.Errorf("archived plan is still active: %v", err)
+		}
+		return tx.CreatePlan(ctx, p2, units2)
+	})
+}
+
+func tallies(t *testing.T, db store.DB) {
+	u := withUser(t, db)
+	s1, s2 := NewSession(u.ID, at, day.AddDays(-3)), NewSession(u.ID, at.Add(time.Hour), day)
+	inTx(t, db, func(ctx context.Context, tx store.Tx) error {
+		for _, x := range []store.Session{s1, s2} {
+			if err := tx.CreateSession(ctx, x); err != nil {
+				return err
+			}
+			if err := tx.EndSession(ctx, x.ID, store.SessionClosed, at.Add(2*time.Hour), 20); err != nil {
+				return err
+			}
+		}
+		return tx.SetSessionNotes(ctx, s2.ID, store.SessionNotes{Summary: "s", LongestJPStretchMin: 3.5, EnglishSwitches: 2})
+	})
+	results := []string{"recalled", "recalled_with_hint", "failed"}
+	for i, key := range []string{"一", "二", "三"} {
+		nw := NewWord(u.ID, key, key, s2.ID)
+		nw.CreatedAt = at.Add(time.Duration(i) * time.Hour)
+		w, _ := upsert(t, db, nw, at)
+		inTx(t, db, func(ctx context.Context, tx store.Tx) error {
+			c := store.Card{ID: uuid.New(), UserID: u.ID, WordID: w.ID, Due: at, State: []int8{2, 1, 3}[i], Stability: 30}
+			if err := tx.CreateCard(ctx, c); err != nil {
+				return err
+			}
+			return tx.CreateReviewLog(ctx, store.ReviewLog{ID: uuid.New(), UserID: u.ID, CardID: c.ID, SessionID: s2.ID,
+				Result: results[i], Mode: "production", Rating: 3, ReviewedAt: at.Add(time.Duration(i) * time.Hour), Due: at})
+		})
+	}
+	inTx(t, db, func(ctx context.Context, tx store.Tx) error {
+		for _, m := range []store.MistakePattern{
+			{ID: uuid.New(), UserID: u.ID, Key: "a", Category: "other", Description: "d", Status: "active", FirstSeenAt: at, LastSeenAt: at},
+			{ID: uuid.New(), UserID: u.ID, Key: "b", Category: "other", Description: "d", Status: "fixed", FirstSeenAt: at, LastSeenAt: at.Add(time.Hour)},
+			{ID: uuid.New(), UserID: u.ID, Key: "c", Category: "other", Description: "d", Status: "fixed", FirstSeenAt: at, LastSeenAt: at.Add(-time.Hour)},
+		} {
+			if err := tx.SaveMistakePattern(ctx, m); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	inTx(t, db, func(ctx context.Context, tx store.Tx) error {
+		rows, err := tx.SessionRows(ctx, u.ID, day.AddDays(-1), day)
+		if err != nil || len(rows) != 1 || rows[0].Session.ID != s2.ID || rows[0].Notes.EnglishSwitches != 2 {
+			t.Errorf("rows %+v %v", rows, err)
+		}
+		if all, _ := tx.SessionRows(ctx, u.ID, day.AddDays(-7), day); len(all) != 2 || all[0].Session.ID != s1.ID {
+			t.Errorf("order %+v", all)
+		}
+		r, err := tx.ReviewTally(ctx, u.ID, at.Add(time.Hour))
+		if err != nil || r != (store.ReviewTally{Count: 2, Recalled: 0, Hinted: 1}) {
+			t.Errorf("reviews %+v %v", r, err)
+		}
+		w, err := tx.WordTally(ctx, u.ID, at.Add(time.Hour), 21)
+		if err != nil || w != (store.WordTally{Total: 3, AddedSince: 2, Mature: 1, Learning: 2}) {
+			t.Errorf("words %+v %v", w, err)
+		}
+		open, fixed, err := tx.MistakeTally(ctx, u.ID, at)
+		if err != nil || open != 1 || fixed != 1 {
+			t.Errorf("mistakes %d %d %v", open, fixed, err)
 		}
 		return nil
 	})

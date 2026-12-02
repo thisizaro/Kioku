@@ -32,15 +32,15 @@ func TestInstructionsNameOnlyRealTools(t *testing.T) {
 		t.Fatalf("found only %d tool names", len(named))
 	}
 	fields := map[string]bool{"new_words": true, "next_plan": true, "good_sentences": true, "longest_japanese_stretch_min": true,
-		"english_switches": true, "recognition_voice": true, "known_pattern_keys": true, "correct_use": true, "profile_updates": true, "teaching_notes_append": true, "teaching_notes_replace": true, "onboarding_needed": true}
+		"english_switches": true, "recognition_voice": true, "known_pattern_keys": true, "correct_use": true, "profile_updates": true, "teaching_notes_append": true, "teaching_notes_replace": true, "onboarding_needed": true, "unit_completed": true, "replace_existing": true}
 	for _, m := range named {
 		if !real[m[1]] && !fields[m[1]] {
 			t.Errorf("instructions name %q, which is not a tool or a known field", m[1])
 		}
 	}
-	for _, later := range []string{"set_course_plan", "get_progress", "unit_completed"} {
-		if strings.Contains(instructions, later) {
-			t.Errorf("instructions mention %s, which arrives in M2 or M3", later)
+	for _, want := range []string{"set_course_plan", "get_progress", "unit_completed", "replace_existing"} {
+		if !strings.Contains(instructions, want) {
+			t.Errorf("instructions do not mention %s", want)
 		}
 	}
 }

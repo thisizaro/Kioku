@@ -233,9 +233,13 @@ func (s *Sessions) create(ctx context.Context, tx store.Tx, user store.User, now
 	if err != nil {
 		return store.Session{}, fmt.Errorf("user time zone: %w", err)
 	}
+	unit, err := currentUnitID(ctx, tx, user.ID)
+	if err != nil {
+		return store.Session{}, err
+	}
 	ses := store.Session{
 		ID: uuid.New(), UserID: user.ID, Status: store.SessionOpen, Mode: mode,
-		StartedAt: now, LastActivityAt: now, LocalDate: domain.LocalDate(now, loc),
+		StartedAt: now, LastActivityAt: now, LocalDate: domain.LocalDate(now, loc), PlanUnitID: unit,
 	}
 	return ses, tx.CreateSession(ctx, ses)
 }

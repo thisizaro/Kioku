@@ -29,10 +29,13 @@ type state struct {
 	logs     map[uuid.UUID]store.ReviewLog
 	mistakes map[uuid.UUID]store.MistakePattern
 	events   map[uuid.UUID]store.MistakeEvent
+	plans    map[uuid.UUID]store.Plan
+	units    map[uuid.UUID]store.Unit
+	unitOf   map[uuid.UUID]uuid.UUID // word id to the unit current when it was added
 }
 
 func (s state) clone() state {
-	return state{users: maps.Clone(s.users), profiles: maps.Clone(s.profiles), notes: maps.Clone(s.notes), tokens: maps.Clone(s.tokens), sessions: maps.Clone(s.sessions), words: maps.Clone(s.words), cards: maps.Clone(s.cards), logs: maps.Clone(s.logs), mistakes: maps.Clone(s.mistakes), events: maps.Clone(s.events)}
+	return state{users: maps.Clone(s.users), profiles: maps.Clone(s.profiles), notes: maps.Clone(s.notes), tokens: maps.Clone(s.tokens), sessions: maps.Clone(s.sessions), words: maps.Clone(s.words), cards: maps.Clone(s.cards), logs: maps.Clone(s.logs), mistakes: maps.Clone(s.mistakes), events: maps.Clone(s.events), plans: maps.Clone(s.plans), units: maps.Clone(s.units), unitOf: maps.Clone(s.unitOf)}
 }
 
 // DB implements store.DB.
@@ -43,7 +46,7 @@ type DB struct {
 
 // New returns an empty store.
 func New() *DB {
-	return &DB{data: state{users: map[uuid.UUID]store.User{}, profiles: map[uuid.UUID]store.Profile{}, notes: map[uuid.UUID]store.SessionNotes{}, tokens: map[uuid.UUID]store.Token{}, sessions: map[uuid.UUID]store.Session{}, words: map[uuid.UUID]store.Word{}, cards: map[uuid.UUID]store.Card{}, logs: map[uuid.UUID]store.ReviewLog{}, mistakes: map[uuid.UUID]store.MistakePattern{}, events: map[uuid.UUID]store.MistakeEvent{}}}
+	return &DB{data: state{users: map[uuid.UUID]store.User{}, profiles: map[uuid.UUID]store.Profile{}, notes: map[uuid.UUID]store.SessionNotes{}, tokens: map[uuid.UUID]store.Token{}, sessions: map[uuid.UUID]store.Session{}, words: map[uuid.UUID]store.Word{}, cards: map[uuid.UUID]store.Card{}, logs: map[uuid.UUID]store.ReviewLog{}, mistakes: map[uuid.UUID]store.MistakePattern{}, events: map[uuid.UUID]store.MistakeEvent{}, plans: map[uuid.UUID]store.Plan{}, units: map[uuid.UUID]store.Unit{}, unitOf: map[uuid.UUID]uuid.UUID{}}}
 }
 
 // InTx implements store.DB.
@@ -233,6 +236,7 @@ func (t *tx) CreateSession(ctx context.Context, s store.Session) error {
 		return t.fail(store.ErrDuplicate)
 	}
 	s.StartedAt, s.LastActivityAt, s.EndedAt = micro(s.StartedAt), micro(s.LastActivityAt), micro(s.EndedAt)
+	s.PlanUnitID = uuid.Nil // written, not read back
 	t.data.sessions[s.ID] = s
 	return nil
 }
@@ -374,6 +378,10 @@ func (t *tx) UpsertWord(ctx context.Context, w store.Word, lessonStart time.Time
 	if w.Tags == nil {
 		w.Tags = []string{}
 	}
+	if w.PlanUnitID != uuid.Nil {
+		t.data.unitOf[w.ID] = w.PlanUnitID
+	}
+	w.PlanUnitID = uuid.Nil // written, not read back
 	t.data.words[w.ID] = w
 	return w, true, nil
 }
@@ -703,12 +711,18 @@ func (t *tx) PatternKeys(ctx context.Context, userID uuid.UUID, limit int) ([]st
 	}
 	var open []store.MistakePattern
 	for _, p := range t.data.mistakes {
-		if p.UserID == userID && p.Status != "fixed" {
+		if p.UserID == userID {
 			open = append(open, p)
 		}
 	}
+	fixed := func(p store.MistakePattern) int {
+		if p.Status == "fixed" {
+			return 1
+		}
+		return 0
+	}
 	slices.SortFunc(open, func(a, b store.MistakePattern) int {
-		return cmp.Or(b.LastSeenAt.Compare(a.LastSeenAt), strings.Compare(a.Key, b.Key))
+		return cmp.Or(cmp.Compare(fixed(a), fixed(b)), b.LastSeenAt.Compare(a.LastSeenAt), strings.Compare(a.Key, b.Key))
 	})
 	out := []string{}
 	for _, p := range open[:min(len(open), max(limit, 0))] {
@@ -747,4 +761,179 @@ func (t *tx) UpdateUser(ctx context.Context, u store.User) error {
 	old.DisplayName, old.Timezone = u.DisplayName, u.Timezone
 	t.data.users[u.ID] = old
 	return nil
+}
+
+func (t *tx) ActivePlan(ctx context.Context, userID uuid.UUID) (store.Plan, []store.Unit, error) {
+	if err := t.check(ctx); err != nil {
+		return store.Plan{}, nil, err
+	}
+	for _, p := range t.data.plans {
+		if p.UserID != userID || p.Status != "active" {
+			continue
+		}
+		var units []store.Unit
+		for _, u := range t.data.units {
+			if u.PlanID == p.ID {
+				u.GrammarPoints = slices.Clone(u.GrammarPoints)
+				units = append(units, u)
+			}
+		}
+		slices.SortFunc(units, func(a, b store.Unit) int { return cmp.Compare(a.Week, b.Week) })
+		return p, units, nil
+	}
+	return store.Plan{}, nil, store.ErrNotFound
+}
+
+func (t *tx) CreatePlan(ctx context.Context, p store.Plan, units []store.Unit) error {
+	if err := t.check(ctx); err != nil {
+		return err
+	}
+	if _, ok := t.data.users[p.UserID]; !ok {
+		return t.fail(store.ErrNotFound)
+	}
+	for _, other := range t.data.plans {
+		if other.UserID == p.UserID && other.Status == "active" {
+			return t.fail(store.ErrDuplicate)
+		}
+	}
+	for _, u := range units {
+		if store.HasNUL(append([]string{u.Situation, u.CanDo, u.Checkpoint}, u.GrammarPoints...)...) {
+			return t.fail(store.ErrInvalidText)
+		}
+	}
+	if store.HasNUL(p.Title, p.Goal) {
+		return t.fail(store.ErrInvalidText)
+	}
+	p.CreatedAt = micro(p.CreatedAt)
+	t.data.plans[p.ID] = p
+	for _, u := range units {
+		u.GrammarPoints = slices.Clone(u.GrammarPoints)
+		u.CompletedAt = micro(u.CompletedAt)
+		t.data.units[u.ID] = u
+	}
+	return nil
+}
+
+func (t *tx) ArchivePlan(ctx context.Context, userID, planID uuid.UUID) error {
+	if err := t.check(ctx); err != nil {
+		return err
+	}
+	if p, ok := t.data.plans[planID]; ok && p.UserID == userID {
+		p.Status = "archived"
+		t.data.plans[planID] = p
+	}
+	return nil
+}
+
+func (t *tx) SetUnitStatus(ctx context.Context, unitID uuid.UUID, status string, completedAt time.Time) error {
+	if err := t.check(ctx); err != nil {
+		return err
+	}
+	if u, ok := t.data.units[unitID]; ok {
+		u.Status, u.CompletedAt = status, micro(completedAt)
+		t.data.units[unitID] = u
+	}
+	return nil
+}
+
+func (t *tx) UnitWords(ctx context.Context, unitID uuid.UUID) (int, error) {
+	if err := t.check(ctx); err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, u := range t.data.unitOf {
+		if u == unitID {
+			n++
+		}
+	}
+	return n, nil
+}
+
+func (t *tx) SessionRows(ctx context.Context, userID uuid.UUID, from, to domain.Date) ([]store.SessionRow, error) {
+	if err := t.check(ctx); err != nil {
+		return nil, err
+	}
+	var out []store.SessionRow
+	for _, s := range t.data.sessions {
+		if s.UserID != userID || s.Status == store.SessionOpen || s.LocalDate.Before(from) || to.Before(s.LocalDate) {
+			continue
+		}
+		n, ok := t.data.notes[s.ID]
+		if !ok {
+			n = store.SessionNotes{GoodSentences: []string{}, EnglishSwitches: -1}
+		}
+		n.GoodSentences = slices.Clone(n.GoodSentences)
+		out = append(out, store.SessionRow{Session: s, Notes: n})
+	}
+	slices.SortFunc(out, func(a, b store.SessionRow) int {
+		return cmp.Or(a.Session.StartedAt.Compare(b.Session.StartedAt), strings.Compare(a.Session.ID.String(), b.Session.ID.String()))
+	})
+	return out, nil
+}
+
+func (t *tx) ReviewTally(ctx context.Context, userID uuid.UUID, since time.Time) (store.ReviewTally, error) {
+	if err := t.check(ctx); err != nil {
+		return store.ReviewTally{}, err
+	}
+	var r store.ReviewTally
+	for _, l := range t.data.logs {
+		if l.UserID != userID || l.ReviewedAt.Before(since) {
+			continue
+		}
+		r.Count++
+		switch l.Result {
+		case "recalled":
+			r.Recalled++
+		case "recalled_with_hint":
+			r.Hinted++
+		}
+	}
+	return r, nil
+}
+
+func (t *tx) WordTally(ctx context.Context, userID uuid.UUID, since time.Time, matureStability float64) (store.WordTally, error) {
+	if err := t.check(ctx); err != nil {
+		return store.WordTally{}, err
+	}
+	var w store.WordTally
+	for _, x := range t.data.words {
+		if x.UserID == userID {
+			w.Total++
+			if !x.CreatedAt.Before(since) {
+				w.AddedSince++
+			}
+		}
+	}
+	for _, c := range t.data.cards {
+		if c.UserID != userID {
+			continue
+		}
+		if c.State == 2 && c.Stability >= matureStability {
+			w.Mature++
+		}
+		if c.State == 1 || c.State == 3 {
+			w.Learning++
+		}
+	}
+	return w, nil
+}
+
+func (t *tx) MistakeTally(ctx context.Context, userID uuid.UUID, since time.Time) (int, int, error) {
+	if err := t.check(ctx); err != nil {
+		return 0, 0, err
+	}
+	open, fixed := 0, 0
+	for _, p := range t.data.mistakes {
+		if p.UserID != userID {
+			continue
+		}
+		if p.Status == "fixed" {
+			if !p.LastSeenAt.Before(since) {
+				fixed++
+			}
+		} else {
+			open++
+		}
+	}
+	return open, fixed, nil
 }

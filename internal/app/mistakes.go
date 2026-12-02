@@ -136,3 +136,24 @@ func focus(ctx context.Context, tx store.Tx, userID uuid.UUID) ([]FocusMistake, 
 	keys, err := tx.PatternKeys(ctx, userID, patternLimit)
 	return out, keys, err
 }
+
+// alreadySaved reports each item's pattern as it is, without applying it again, for a retried
+// end_session.
+func alreadySaved(ctx context.Context, tx store.Tx, userID uuid.UUID, items []MistakeInput) ([]MistakeResult, error) {
+	out := make([]MistakeResult, 0, len(items))
+	for i, in := range items {
+		if store.HasNUL(in.PatternKey, in.Category, in.Description, in.Wrong, in.Right) {
+			return nil, &domain.KiokuError{Field: fmt.Sprintf("mistakes[%d]", i), Message: "contains a NUL character"}
+		}
+		r := MistakeResult{PatternKey: in.PatternKey, Changed: "ignored", Problem: "already saved by the first end_session of this lesson"}
+		p, err := tx.MistakePattern(ctx, userID, in.PatternKey)
+		switch {
+		case err == nil:
+			r.Status, r.Errors, r.Streak = p.Status, p.Errors, p.Streak
+		case !errors.Is(err, store.ErrNotFound):
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, nil
+}

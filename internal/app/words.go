@@ -83,6 +83,10 @@ func (w *Words) AddIn(ctx context.Context, tx store.Tx, user store.User, ses sto
 	}
 	now := w.Clock.Now()
 	today := domain.LocalDate(now, loc)
+	unit, err := currentUnitID(ctx, tx, user.ID)
+	if err != nil {
+		return Added{}, err
+	}
 	out := Added{SessionID: ses.ID}
 	// The same word twice in one call is saved once, with the details of every copy.
 	var order []string
@@ -113,7 +117,7 @@ func (w *Words) AddIn(ctx context.Context, tx store.Tx, user store.User, ses sto
 			ID: uuid.New(), UserID: user.ID, Surface: strings.TrimSpace(in.Word), SurfaceNorm: surface,
 			Reading: strings.TrimSpace(in.Reading), ReadingNorm: reading, Meaning: strings.TrimSpace(in.Meaning),
 			PartOfSpeech: in.PartOfSpeech, ExampleJA: in.ExampleJA, ExampleEN: in.ExampleEN, Tags: in.Tags,
-			Source: "conversation", Encounters: 1, FirstSessionID: ses.ID, CreatedAt: now, UpdatedAt: now,
+			Source: "conversation", Encounters: 1, FirstSessionID: ses.ID, PlanUnitID: unit, CreatedAt: now, UpdatedAt: now,
 		}, ses.StartedAt)
 		if err != nil {
 			return Added{}, err

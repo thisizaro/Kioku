@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -61,25 +62,26 @@ type LogMistakesIn struct {
 
 // ProfileIn changes the learner profile; omitted fields stay as they are (ARCHITECTURE 8.9).
 type ProfileIn struct {
-	Name                   *string  `json:"name,omitempty" jsonschema:"what to call the learner (1 to 80 chars)"`
-	Level                  *string  `json:"level,omitempty" jsonschema:"absolute_beginner, beginner, upper_beginner, lower_intermediate or intermediate"`
-	Goal                   *string  `json:"goal,omitempty" jsonschema:"e.g. basic conversation (up to 120 chars)"`
-	GoalDeadline           *string  `json:"goal_deadline,omitempty" jsonschema:"YYYY-MM-DD, or empty to clear"`
-	Romaji                 *bool    `json:"romaji,omitempty" jsonschema:"whether to show romaji"`
-	Timezone               *string  `json:"timezone,omitempty" jsonschema:"IANA zone, e.g. Asia/Kolkata"`
-	TeachingNotesAppend    *string  `json:"teaching_notes_append,omitempty" jsonschema:"one short note on how to teach this learner (up to 400 chars); saved with today's date"`
-	TeachingNotesReplace   *string  `json:"teaching_notes_replace,omitempty" jsonschema:"use rarely: rewrite all notes concisely, up to 2000 chars"`
-	InterestsAdd           []string `json:"interests_add,omitempty" jsonschema:"up to 20, each up to 60 chars"`
-	InterestsRemove        []string `json:"interests_remove,omitempty"`
-	TranscriptionQuirksAdd []string `json:"transcription_quirks_add,omitempty" jsonschema:"recurring speech-recognition errors, each up to 120 chars"`
-	ReviewCapText          *int     `json:"review_cap_text,omitempty" jsonschema:"due words per text lesson, 0 to 40"`
-	ReviewCapVoice         *int     `json:"review_cap_voice,omitempty" jsonschema:"due words per voice lesson, 0 to 30"`
+	Name                      *string  `json:"name,omitempty" jsonschema:"what to call the learner (1 to 80 chars)"`
+	Level                     *string  `json:"level,omitempty" jsonschema:"absolute_beginner, beginner, upper_beginner, lower_intermediate or intermediate"`
+	Goal                      *string  `json:"goal,omitempty" jsonschema:"e.g. basic conversation (up to 120 chars)"`
+	GoalDeadline              *string  `json:"goal_deadline,omitempty" jsonschema:"YYYY-MM-DD, or empty to clear"`
+	Romaji                    *bool    `json:"romaji,omitempty" jsonschema:"whether to show romaji"`
+	Timezone                  *string  `json:"timezone,omitempty" jsonschema:"IANA zone, e.g. Asia/Kolkata"`
+	TeachingNotesAppend       *string  `json:"teaching_notes_append,omitempty" jsonschema:"one short note on how to teach this learner (up to 400 chars); saved with today's date"`
+	TeachingNotesReplace      *string  `json:"teaching_notes_replace,omitempty" jsonschema:"use rarely: rewrite all notes concisely, up to 2000 chars"`
+	InterestsAdd              []string `json:"interests_add,omitempty" jsonschema:"up to 20, each up to 60 chars"`
+	InterestsRemove           []string `json:"interests_remove,omitempty"`
+	TranscriptionQuirksAdd    []string `json:"transcription_quirks_add,omitempty" jsonschema:"recurring speech-recognition errors, each up to 120 chars"`
+	TranscriptionQuirksRemove []string `json:"transcription_quirks_remove,omitempty" jsonschema:"quirks that no longer happen"`
+	ReviewCapText             *int     `json:"review_cap_text,omitempty" jsonschema:"due words per text lesson, 0 to 40"`
+	ReviewCapVoice            *int     `json:"review_cap_voice,omitempty" jsonschema:"due words per voice lesson, 0 to 30"`
 }
 
 func (p ProfileIn) patch() app.ProfilePatch {
 	return app.ProfilePatch{Name: p.Name, Level: p.Level, Goal: p.Goal, GoalDeadline: p.GoalDeadline, Timezone: p.Timezone,
 		TeachingNotesAppend: p.TeachingNotesAppend, TeachingNotesReplace: p.TeachingNotesReplace, Romaji: p.Romaji,
-		InterestsAdd: p.InterestsAdd, InterestsRemove: p.InterestsRemove, QuirksAdd: p.TranscriptionQuirksAdd,
+		InterestsAdd: p.InterestsAdd, InterestsRemove: p.InterestsRemove, QuirksAdd: p.TranscriptionQuirksAdd, QuirksRemove: p.TranscriptionQuirksRemove,
 		ReviewCapText: p.ReviewCapText, ReviewCapVoice: p.ReviewCapVoice}
 }
 
@@ -130,6 +132,42 @@ type EndIn struct {
 	GoodSentences             []string    `json:"good_sentences,omitempty" jsonschema:"up to 5 sentences the learner said well, verbatim"`
 	LongestJapaneseStretchMin *float64    `json:"longest_japanese_stretch_min,omitempty" jsonschema:"longest stretch the learner stayed in Japanese, minutes, your estimate"`
 	EnglishSwitches           *int        `json:"english_switches,omitempty" jsonschema:"how many times the learner switched to English"`
+	UnitCompleted             bool        `json:"unit_completed,omitempty" jsonschema:"true only after the learner passed the current unit's checkpoint conversation"`
+}
+
+// UnitIn is one week of a course plan (ARCHITECTURE 8.10).
+type UnitIn struct {
+	Week          int      `json:"week" jsonschema:"1, 2, 3 and so on"`
+	Situation     string   `json:"situation" jsonschema:"a real situation, e.g. introduce yourself"`
+	GrammarPoints []string `json:"grammar_points" jsonschema:"1 to 2 grammar points, up to 4"`
+	TargetWords   int      `json:"target_words,omitempty" jsonschema:"5 to 50, default 20"`
+	CanDo         string   `json:"can_do" jsonschema:"one can-do statement"`
+	Checkpoint    string   `json:"checkpoint" jsonschema:"the end-of-week checkpoint conversation"`
+}
+
+// SetCoursePlanIn is set_course_plan's input.
+type SetCoursePlanIn struct {
+	Title           string   `json:"title" jsonschema:"e.g. Basic conversation in 3 months (up to 120 chars)"`
+	Goal            string   `json:"goal" jsonschema:"what the plan leads to (up to 200 chars)"`
+	StartDate       string   `json:"start_date,omitempty" jsonschema:"YYYY-MM-DD, default today (local)"`
+	ReplaceExisting bool     `json:"replace_existing,omitempty" jsonschema:"true only after the learner agreed to replace their current plan"`
+	Units           []UnitIn `json:"units" jsonschema:"1 to 52 units, one per week"`
+}
+
+// Validate implements input. The rules live in app.
+func (SetCoursePlanIn) Validate() error { return nil }
+
+// GetProgressIn is get_progress's input.
+type GetProgressIn struct {
+	Days int `json:"days,omitempty" jsonschema:"7 to 365, default 30"`
+}
+
+// Validate implements input.
+func (in GetProgressIn) Validate() error {
+	if in.Days != 0 && (in.Days < 7 || in.Days > 365) {
+		return bad("days", "must be 7 to 365")
+	}
+	return nil
 }
 
 func bad(field, msg string) error { return &domain.KiokuError{Field: field, Message: msg} }
@@ -372,6 +410,128 @@ type StatsOut struct {
 	MinutesLast7d int `json:"minutes_last_7d"`
 }
 
+// CourseOut is the current course unit.
+type CourseOut struct {
+	Week          int      `json:"week"`
+	TotalWeeks    int      `json:"total_weeks"`
+	Situation     string   `json:"situation"`
+	GrammarPoints []string `json:"grammar_points"`
+	CanDo         string   `json:"can_do"`
+	Checkpoint    string   `json:"checkpoint"`
+	WordsAdded    int      `json:"words_added"`
+	WordsTarget   int      `json:"words_target"`
+	Pace          string   `json:"pace"`
+	WeeksBehind   int      `json:"weeks_behind"`
+}
+
+func courseOut(c *app.CourseUnit) *CourseOut {
+	if c == nil {
+		return nil
+	}
+	return &CourseOut{Week: c.Week, TotalWeeks: c.TotalWeeks, Situation: c.Situation, GrammarPoints: orEmpty(c.GrammarPoints),
+		CanDo: c.CanDo, Checkpoint: c.Checkpoint, WordsAdded: c.WordsAdded, WordsTarget: c.WordsTarget, Pace: c.Pace, WeeksBehind: c.WeeksBehind}
+}
+
+// NextUnitOut is the unit that became current.
+type NextUnitOut struct {
+	Week      int    `json:"week"`
+	Situation string `json:"situation"`
+}
+
+// CourseEndOut is end_session's course result.
+type CourseEndOut struct {
+	UnitCompleted bool         `json:"unit_completed"`
+	NextUnit      *NextUnitOut `json:"next_unit"`
+}
+
+// PlanOut is set_course_plan's output.
+type PlanOut struct {
+	Title       string `json:"title"`
+	TotalWeeks  int    `json:"total_weeks"`
+	CurrentWeek int    `json:"current_week"`
+	StartDate   string `json:"start_date"`
+	EndDate     string `json:"end_date"`
+}
+
+// ProgressOut is get_progress's output (ARCHITECTURE 8.11).
+type ProgressOut struct {
+	Range struct {
+		From string `json:"from"`
+		To   string `json:"to"`
+	} `json:"range"`
+	Practice struct {
+		DaysPractised int       `json:"days_practised"`
+		Sessions      int       `json:"sessions"`
+		Minutes       int       `json:"minutes"`
+		Streak        StreakOut `json:"streak"`
+	} `json:"practice"`
+	Vocabulary struct {
+		Total        int `json:"total"`
+		AddedInRange int `json:"added_in_range"`
+		Mature       int `json:"mature"`
+		Learning     int `json:"learning"`
+		DueToday     int `json:"due_today"`
+	} `json:"vocabulary"`
+	Reviews struct {
+		Count    int     `json:"count"`
+		PassRate float64 `json:"pass_rate"`
+		HintRate float64 `json:"hint_rate"`
+	} `json:"reviews"`
+	Speaking struct {
+		Weeks []SpeakingWeekOut `json:"weeks"`
+	} `json:"speaking"`
+	Mistakes struct {
+		Active       int             `json:"active"`
+		FixedInRange int             `json:"fixed_in_range"`
+		Top          []TopMistakeOut `json:"top"`
+	} `json:"mistakes"`
+	Course *CourseOut `json:"course"`
+}
+
+// SpeakingWeekOut averages one 7-day block; null means nothing was reported.
+type SpeakingWeekOut struct {
+	WeekStart          string   `json:"week_start"`
+	AvgJPStretchMin    *float64 `json:"avg_jp_stretch_min"`
+	AvgEnglishSwitches *float64 `json:"avg_english_switches"`
+}
+
+// TopMistakeOut is an open pattern.
+type TopMistakeOut struct {
+	PatternKey string `json:"pattern_key"`
+	Errors     int    `json:"errors"`
+}
+
+func progressOut(p app.Progress) ProgressOut {
+	var o ProgressOut
+	o.Range.From, o.Range.To = p.From.String(), p.To.String()
+	o.Practice.DaysPractised, o.Practice.Sessions, o.Practice.Minutes = p.DaysPractised, p.Sessions, p.Minutes
+	o.Practice.Streak = StreakOut{Current: p.Streak.Current, Longest: p.Streak.Longest, PracticedToday: p.Streak.PracticedToday}
+	o.Vocabulary.Total, o.Vocabulary.AddedInRange, o.Vocabulary.Mature = p.Words.Total, p.Words.AddedSince, p.Words.Mature
+	o.Vocabulary.Learning, o.Vocabulary.DueToday = p.Words.Learning, p.DueToday
+	o.Reviews.Count, o.Reviews.PassRate, o.Reviews.HintRate = p.Reviews, round2(p.PassRate), round2(p.HintRate)
+	o.Speaking.Weeks = []SpeakingWeekOut{}
+	for _, w := range p.Speaking {
+		o.Speaking.Weeks = append(o.Speaking.Weeks, SpeakingWeekOut{WeekStart: w.WeekStart.String(),
+			AvgJPStretchMin: round2p(w.AvgJPStretchMin), AvgEnglishSwitches: round2p(w.AvgEnglishSwitches)})
+	}
+	o.Mistakes.Active, o.Mistakes.FixedInRange, o.Mistakes.Top = p.MistakesActive, p.MistakesFixed, []TopMistakeOut{}
+	for _, m := range p.TopMistakes {
+		o.Mistakes.Top = append(o.Mistakes.Top, TopMistakeOut{PatternKey: m.Key, Errors: m.Errors})
+	}
+	o.Course = courseOut(p.Course)
+	return o
+}
+
+func round2(f float64) float64 { return math.Round(f*100) / 100 }
+
+func round2p(f *float64) *float64 {
+	if f == nil {
+		return nil
+	}
+	v := round2(*f)
+	return &v
+}
+
 // FocusMistakeOut is a pattern to work on.
 type FocusMistakeOut struct {
 	PatternKey   string `json:"pattern_key"`
@@ -396,6 +556,7 @@ type StartOut struct {
 	FocusMistakes    []FocusMistakeOut `json:"focus_mistakes"`
 	KnownPatternKeys []string          `json:"known_pattern_keys"`
 	Stats            StatsOut          `json:"stats"`
+	Course           *CourseOut        `json:"course"`
 }
 
 // AddedOut is a new word.
@@ -491,6 +652,7 @@ type EndOut struct {
 	Session     EndSessionOut `json:"session"`
 	Streak      StreakOut     `json:"streak"`
 	DueTomorrow int           `json:"due_tomorrow"`
+	Course      *CourseEndOut `json:"course"`
 }
 
 // ---- registration ----
@@ -669,7 +831,7 @@ func addLessonTools(reg *registry, l *app.Lessons) {
 		Description: "Save facts about the learner and how to teach them: onboarding answers, teaching notes (how to pitch " +
 			"questions, pacing), interests, speech-recognition quirks, goal and deadline, romaji preference, time zone. " +
 			"Omitted fields stay as they are.",
-		Annotations: &mcp.ToolAnnotations{IdempotentHint: true, DestructiveHint: nonDestructive(), OpenWorldHint: nonDestructive()},
+		Annotations: &mcp.ToolAnnotations{DestructiveHint: nonDestructive(), OpenWorldHint: nonDestructive()},
 	}, func(ctx context.Context, in ProfileIn) (string, UpdateProfileOut, error) {
 		id, err := user(ctx)
 		if err != nil {
@@ -721,7 +883,7 @@ func addLessonTools(reg *registry, l *app.Lessons) {
 		}
 		e, err := l.End(ctx, id, app.EndInput{SessionID: in.SessionID, Summary: trim(in.Summary), Minutes: in.Minutes, Mode: in.Mode,
 			NewWords: toWords(in.NewWords), Reviews: toReviews(in.Reviews), Mistakes: toMistakes(in.Mistakes), Profile: profilePatch(in.ProfileUpdates), NextPlan: trim(in.NextPlan), GoodSentences: trimAll(in.GoodSentences),
-			LongestJPStretchMin: in.LongestJapaneseStretchMin, EnglishSwitches: in.EnglishSwitches})
+			LongestJPStretchMin: in.LongestJapaneseStretchMin, EnglishSwitches: in.EnglishSwitches, UnitCompleted: in.UnitCompleted})
 		if err != nil {
 			return "", EndOut{}, err
 		}
@@ -731,7 +893,58 @@ func addLessonTools(reg *registry, l *app.Lessons) {
 				Duplicates: e.Saved.Duplicates, Mistakes: e.Saved.Mistakes},
 			Session: EndSessionOut{Minutes: e.Minutes, LocalDate: e.LocalDate.String()},
 			Streak:  StreakOut{Current: e.Streak.Current, Longest: e.Streak.Longest, PracticedToday: e.Streak.PracticedToday}, DueTomorrow: e.DueTomorrow}
+		if c := e.Course; c != nil {
+			out.Course = &CourseEndOut{UnitCompleted: c.UnitCompleted}
+			if c.NextUnit != nil {
+				out.Course.NextUnit = &NextUnitOut{Week: c.NextUnit.Week, Situation: c.NextUnit.Situation}
+			}
+		}
 		return endText(out), out, nil
+	})
+	addTool(reg, &mcp.Tool{
+		Name:  "set_course_plan",
+		Title: "Save a course plan",
+		Description: "Save a multi-week course plan you designed with the learner. Each week is one unit: a real situation, " +
+			"1 to 2 grammar points, about 20 target words, one can-do statement, and an end-of-week checkpoint conversation. " +
+			"Replaces the current active plan only if replace_existing is true.",
+		Annotations: &mcp.ToolAnnotations{DestructiveHint: nonDestructive(), OpenWorldHint: nonDestructive()},
+	}, func(ctx context.Context, in SetCoursePlanIn) (string, PlanOut, error) {
+		id, err := user(ctx)
+		if err != nil {
+			return "", PlanOut{}, err
+		}
+		units := make([]app.UnitInput, len(in.Units))
+		for i, u := range in.Units {
+			units[i] = app.UnitInput{Week: u.Week, Situation: u.Situation, GrammarPoints: u.GrammarPoints, TargetWords: u.TargetWords,
+				CanDo: u.CanDo, Checkpoint: u.Checkpoint}
+		}
+		got, err := l.SetCoursePlan(ctx, id, app.PlanInput{Title: in.Title, Goal: in.Goal, StartDate: in.StartDate,
+			ReplaceExisting: in.ReplaceExisting, Units: units})
+		if err != nil {
+			return "", PlanOut{}, err
+		}
+		out := PlanOut{Title: got.Title, TotalWeeks: got.TotalWeeks, CurrentWeek: got.CurrentWeek, StartDate: got.StartDate.String(),
+			EndDate: got.EndDate.String()}
+		return fmt.Sprintf("Plan saved: %q, %d weeks from %s to %s. Week 1 is current.", out.Title, out.TotalWeeks, out.StartDate, out.EndDate), out, nil
+	})
+	addTool(reg, &mcp.Tool{
+		Name:  "get_progress",
+		Title: "Show the learner's progress",
+		Description: "Get the learner's progress over the last days (default 30): practice days, minutes, streak, vocabulary, " +
+			"review pass rate, speaking metrics by week, mistakes and the course unit. Call it when the learner asks how " +
+			"they are doing, and use its real numbers.",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: nonDestructive(), OpenWorldHint: nonDestructive()},
+	}, func(ctx context.Context, in GetProgressIn) (string, ProgressOut, error) {
+		id, err := user(ctx)
+		if err != nil {
+			return "", ProgressOut{}, err
+		}
+		p, err := l.Progress(ctx, id, in.Days)
+		if err != nil {
+			return "", ProgressOut{}, err
+		}
+		out := progressOut(p)
+		return progressText(out), out, nil
 	})
 }
 
@@ -744,7 +957,8 @@ func startOut(b app.Bundle) StartOut {
 		Streak:        StreakOut{Current: b.Streak.Current, Longest: b.Streak.Longest, PracticedToday: b.Streak.PracticedToday},
 		Reviews:       ReviewsOut{DueTotal: b.Reviews.DueTotal, Items: []ReviewItemOut{}},
 		FocusMistakes: []FocusMistakeOut{}, KnownPatternKeys: orEmpty(b.KnownPatternKeys),
-		Stats: StatsOut{WordsTotal: b.Stats.WordsTotal, WordsMature: b.Stats.WordsMature, SessionsTotal: b.Stats.SessionsTotal, MinutesLast7d: b.Stats.MinutesLast7d},
+		Stats:  StatsOut{WordsTotal: b.Stats.WordsTotal, WordsMature: b.Stats.WordsMature, SessionsTotal: b.Stats.SessionsTotal, MinutesLast7d: b.Stats.MinutesLast7d},
+		Course: courseOut(b.Course),
 	}
 	if s := b.LastSession; s != nil {
 		ls := &LastSessionOut{Date: s.Date.String(), DaysAgo: s.DaysAgo, Summary: s.Summary, NextPlan: s.NextPlan, GoodSentences: orEmpty(s.GoodSentences)}
@@ -842,6 +1056,31 @@ func mistakesText(ps []PatternOut) string {
 	return "Mistakes: " + strings.Join(w, "; ") + "."
 }
 
+func progressText(o ProgressOut) string {
+	text := fmt.Sprintf("From %s to %s: practised %d days in %d lessons, %d minutes. Streak %d (longest %d). "+
+		"Words: %d (%d new, %d mature, %d learning, %d due today). Reviews: %d, %.0f%% passed, %.0f%% with a hint. "+
+		"Mistakes: %d open, %d fixed.", o.Range.From, o.Range.To, o.Practice.DaysPractised, o.Practice.Sessions, o.Practice.Minutes,
+		o.Practice.Streak.Current, o.Practice.Streak.Longest, o.Vocabulary.Total, o.Vocabulary.AddedInRange, o.Vocabulary.Mature,
+		o.Vocabulary.Learning, o.Vocabulary.DueToday, o.Reviews.Count, o.Reviews.PassRate*100, o.Reviews.HintRate*100,
+		o.Mistakes.Active, o.Mistakes.FixedInRange)
+	if c := o.Course; c != nil {
+		text += " " + courseLine(c)
+	}
+	return text
+}
+
+// courseLine is the course unit in one sentence.
+func courseLine(c *CourseOut) string {
+	pace := strings.ReplaceAll(c.Pace, "_", " ")
+	if c.Pace == "behind" {
+		pace = fmt.Sprintf("%d weeks behind", c.WeeksBehind)
+		if c.WeeksBehind == 1 {
+			pace = "1 week behind"
+		}
+	}
+	return fmt.Sprintf("Course week %d of %d (%s): %s. Words %d of %d.", c.Week, c.TotalWeeks, pace, c.Situation, c.WordsAdded, c.WordsTarget)
+}
+
 func endText(o EndOut) string {
 	s := o.Saved
 	text := fmt.Sprintf("Saved: %d new words, %d already known, %d reviews, %d mistakes", s.WordsAdded, s.WordsKnown, s.Reviews, s.Mistakes)
@@ -852,6 +1091,11 @@ func endText(o EndOut) string {
 		o.Session.Minutes, o.Session.LocalDate, o.Streak.Current, o.Streak.Longest, o.DueTomorrow)
 	if len(o.Unknown) > 0 {
 		text += " Not in the word list: " + strings.Join(o.Unknown, ", ") + "."
+	}
+	if c := o.Course; c != nil && c.NextUnit != nil {
+		text += fmt.Sprintf(" Unit completed; next is week %d: %s.", c.NextUnit.Week, c.NextUnit.Situation)
+	} else if c != nil {
+		text += " Unit completed; that was the last week of the plan."
 	}
 	return text
 }

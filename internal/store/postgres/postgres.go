@@ -256,9 +256,9 @@ func scanSession(row pgx.Row) (store.Session, error) {
 
 func (t tx) CreateSession(ctx context.Context, s store.Session) error {
 	// Dates go in as text: in exec mode a time.Time sent to a date column can shift by a day.
-	_, err := t.Exec(ctx, `INSERT INTO sessions (id, user_id, status, mode, started_at, last_activity_at, ended_at, local_date, minutes)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8::date, $9)`,
-		s.ID, s.UserID, s.Status, s.Mode, s.StartedAt, s.LastActivityAt, nullTime(s.EndedAt), s.LocalDate.String(), nullInt(s.Minutes))
+	_, err := t.Exec(ctx, `INSERT INTO sessions (id, user_id, status, mode, started_at, last_activity_at, ended_at, local_date, minutes, plan_unit_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8::date, $9, $10)`,
+		s.ID, s.UserID, s.Status, s.Mode, s.StartedAt, s.LastActivityAt, nullTime(s.EndedAt), s.LocalDate.String(), nullInt(s.Minutes), nullUUID(s.PlanUnitID))
 	return wrap("create session", err)
 }
 
@@ -368,8 +368,8 @@ func (t tx) UpsertWord(ctx context.Context, w store.Word, lessonStart time.Time)
 	}
 	var inserted bool
 	got, err := scanWord(t.QueryRow(ctx, `INSERT INTO words AS w (id, user_id, surface, surface_norm, reading, reading_norm,
-			meaning, part_of_speech, example_ja, example_en, tags, source, encounters, first_session_id, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, $13, $14, $15, $16)
+			meaning, part_of_speech, example_ja, example_en, tags, source, encounters, first_session_id, created_at, updated_at, plan_unit_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, $13, $14, $15, $16, $18)
 		ON CONFLICT (user_id, surface_norm) DO UPDATE SET
 			encounters = w.encounters + CASE WHEN w.first_session_id IS DISTINCT FROM EXCLUDED.first_session_id
 				AND w.updated_at < $17 THEN 1 ELSE 0 END,
@@ -380,7 +380,7 @@ func (t tx) UpsertWord(ctx context.Context, w store.Word, lessonStart time.Time)
 		RETURNING `+wordColumns+`, (xmax = 0)`,
 		w.ID, w.UserID, w.Surface, w.SurfaceNorm, w.Reading, w.ReadingNorm, w.Meaning, nullStr(w.PartOfSpeech),
 		nullStr(w.ExampleJA), nullStr(w.ExampleEN), string(tags), w.Source, w.Encounters, nullUUID(w.FirstSessionID),
-		w.CreatedAt, w.UpdatedAt, lessonStart), &inserted)
+		w.CreatedAt, w.UpdatedAt, lessonStart, nullUUID(w.PlanUnitID)), &inserted)
 	if err != nil {
 		return store.Word{}, false, wrap("upsert word", err)
 	}
@@ -690,8 +690,8 @@ func (t tx) FocusMistakes(ctx context.Context, userID uuid.UUID, limit int) ([]s
 }
 
 func (t tx) PatternKeys(ctx context.Context, userID uuid.UUID, limit int) ([]string, error) {
-	rows, err := t.Query(ctx, `SELECT pattern_key FROM mistake_patterns WHERE user_id = $1 AND status <> 'fixed'
-		ORDER BY last_seen_at DESC, pattern_key COLLATE "C" LIMIT $2`, userID, max(limit, 0))
+	rows, err := t.Query(ctx, `SELECT pattern_key FROM mistake_patterns WHERE user_id = $1
+		ORDER BY status = 'fixed', last_seen_at DESC, pattern_key COLLATE "C" LIMIT $2`, userID, max(limit, 0))
 	if err != nil {
 		return nil, wrap("pattern keys", err)
 	}
@@ -739,4 +739,139 @@ func (t tx) UpdateUser(ctx context.Context, u store.User) error {
 		return fmt.Errorf("update user: %w", store.ErrNotFound)
 	}
 	return wrap("update user", err)
+}
+
+func (t tx) ActivePlan(ctx context.Context, userID uuid.UUID) (store.Plan, []store.Unit, error) {
+	p := store.Plan{UserID: userID}
+	var start string
+	err := t.QueryRow(ctx, `SELECT id, title, goal, start_date::text, status, created_at FROM course_plans
+		WHERE user_id = $1 AND status = 'active'`, userID).Scan(&p.ID, &p.Title, &p.Goal, &start, &p.Status, &p.CreatedAt)
+	if err != nil {
+		return store.Plan{}, nil, wrap("active plan", err)
+	}
+	if p.StartDate, err = domain.ParseDate(start); err != nil {
+		return store.Plan{}, nil, fmt.Errorf("plan start: %w", err)
+	}
+	p.CreatedAt = p.CreatedAt.UTC()
+	rows, err := t.Query(ctx, `SELECT id, week, situation, grammar_points::text, target_words, can_do, checkpoint, status, completed_at
+		FROM plan_units WHERE plan_id = $1 ORDER BY week`, p.ID)
+	if err != nil {
+		return store.Plan{}, nil, wrap("plan units", err)
+	}
+	units, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (store.Unit, error) {
+		u := store.Unit{PlanID: p.ID}
+		var grammar string
+		var done *time.Time
+		if err := r.Scan(&u.ID, &u.Week, &u.Situation, &grammar, &u.TargetWords, &u.CanDo, &u.Checkpoint, &u.Status, &done); err != nil {
+			return store.Unit{}, err
+		}
+		u.CompletedAt = fromNull(done)
+		return u, json.Unmarshal([]byte(grammar), &u.GrammarPoints)
+	})
+	return p, units, wrap("plan units", err)
+}
+
+func (t tx) CreatePlan(ctx context.Context, p store.Plan, units []store.Unit) error {
+	if store.HasNUL(p.Title, p.Goal) {
+		return store.ErrInvalidText
+	}
+	_, err := t.Exec(ctx, `INSERT INTO course_plans (id, user_id, title, goal, start_date, status, created_at)
+		VALUES ($1, $2, $3, $4, $5::date, $6, $7)`, p.ID, p.UserID, p.Title, p.Goal, p.StartDate.String(), p.Status, p.CreatedAt)
+	if err != nil {
+		return wrap("create plan", err)
+	}
+	for _, u := range units {
+		if store.HasNUL(append([]string{u.Situation, u.CanDo, u.Checkpoint}, u.GrammarPoints...)...) {
+			return store.ErrInvalidText
+		}
+		grammar, err := json.Marshal(nonNil(u.GrammarPoints))
+		if err != nil {
+			return fmt.Errorf("grammar points: %w", err)
+		}
+		if _, err := t.Exec(ctx, `INSERT INTO plan_units (id, plan_id, week, situation, grammar_points, target_words, can_do,
+				checkpoint, status, completed_at) VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10)`,
+			u.ID, p.ID, u.Week, u.Situation, string(grammar), u.TargetWords, u.CanDo, u.Checkpoint, u.Status, nullTime(u.CompletedAt)); err != nil {
+			return wrap("create unit", err)
+		}
+	}
+	return nil
+}
+
+func (t tx) ArchivePlan(ctx context.Context, userID, planID uuid.UUID) error {
+	_, err := t.Exec(ctx, `UPDATE course_plans SET status = 'archived' WHERE id = $1 AND user_id = $2`, planID, userID)
+	return wrap("archive plan", err)
+}
+
+func (t tx) SetUnitStatus(ctx context.Context, unitID uuid.UUID, status string, completedAt time.Time) error {
+	_, err := t.Exec(ctx, `UPDATE plan_units SET status = $2, completed_at = $3 WHERE id = $1`, unitID, status, nullTime(completedAt))
+	return wrap("unit status", err)
+}
+
+func (t tx) UnitWords(ctx context.Context, unitID uuid.UUID) (int, error) {
+	var n int
+	err := t.QueryRow(ctx, `SELECT count(*) FROM words WHERE plan_unit_id = $1`, unitID).Scan(&n)
+	return n, wrap("unit words", err)
+}
+
+func (t tx) SessionRows(ctx context.Context, userID uuid.UUID, from, to domain.Date) ([]store.SessionRow, error) {
+	rows, err := t.Query(ctx, `SELECT `+sessionColumns+`, coalesce(summary, ''), coalesce(next_plan, ''), good_sentences::text,
+			longest_jp_stretch_min::float8, english_switches
+		FROM sessions WHERE user_id = $1 AND status <> 'open' AND local_date BETWEEN $2::date AND $3::date
+		ORDER BY started_at, id`, userID, from.String(), to.String())
+	if err != nil {
+		return nil, wrap("session rows", err)
+	}
+	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (store.SessionRow, error) {
+		var row store.SessionRow
+		s, n := &row.Session, &row.Notes
+		var ended *time.Time
+		var day, good string
+		var stretch *float64
+		var switches *int
+		if err := r.Scan(&s.ID, &s.UserID, &s.Status, &s.Mode, &s.StartedAt, &s.LastActivityAt, &ended, &day, &s.Minutes,
+			&n.Summary, &n.NextPlan, &good, &stretch, &switches); err != nil {
+			return row, err
+		}
+		d, err := domain.ParseDate(day)
+		if err != nil {
+			return row, err
+		}
+		s.LocalDate, s.StartedAt, s.LastActivityAt, s.EndedAt = d, s.StartedAt.UTC(), s.LastActivityAt.UTC(), fromNull(ended)
+		n.EnglishSwitches = -1
+		if switches != nil {
+			n.EnglishSwitches = *switches
+		}
+		if stretch != nil {
+			n.LongestJPStretchMin = *stretch
+		}
+		return row, json.Unmarshal([]byte(good), &n.GoodSentences)
+	})
+	return out, wrap("session rows", err)
+}
+
+func (t tx) ReviewTally(ctx context.Context, userID uuid.UUID, since time.Time) (store.ReviewTally, error) {
+	var r store.ReviewTally
+	err := t.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE result = 'recalled'),
+			count(*) FILTER (WHERE result = 'recalled_with_hint')
+		FROM review_logs WHERE user_id = $1 AND reviewed_at >= $2`, userID, since).Scan(&r.Count, &r.Recalled, &r.Hinted)
+	return r, wrap("review tally", err)
+}
+
+func (t tx) WordTally(ctx context.Context, userID uuid.UUID, since time.Time, matureStability float64) (store.WordTally, error) {
+	var w store.WordTally
+	err := t.QueryRow(ctx, `SELECT
+			(SELECT count(*) FROM words WHERE user_id = $1),
+			(SELECT count(*) FROM words WHERE user_id = $1 AND created_at >= $2),
+			(SELECT count(*) FROM cards WHERE user_id = $1 AND state = 2 AND stability >= $3),
+			(SELECT count(*) FROM cards WHERE user_id = $1 AND state IN (1, 3))`,
+		userID, since, matureStability).Scan(&w.Total, &w.AddedSince, &w.Mature, &w.Learning)
+	return w, wrap("word tally", err)
+}
+
+func (t tx) MistakeTally(ctx context.Context, userID uuid.UUID, since time.Time) (int, int, error) {
+	var open, fixed int
+	err := t.QueryRow(ctx, `SELECT count(*) FILTER (WHERE status <> 'fixed'),
+			count(*) FILTER (WHERE status = 'fixed' AND last_seen_at >= $2)
+		FROM mistake_patterns WHERE user_id = $1`, userID, since).Scan(&open, &fixed)
+	return open, fixed, wrap("mistake tally", err)
 }

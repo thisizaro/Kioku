@@ -99,7 +99,7 @@ func TestToolList(t *testing.T) {
 			t.Errorf("%s: not marked non-destructive", tool.Name)
 		}
 	}
-	if strings.Join(names, ",") != "add_words,end_session,log_mistakes,ping,record_reviews,search_words,start_session,update_profile" {
+	if strings.Join(names, ",") != "add_words,end_session,get_progress,log_mistakes,ping,record_reviews,search_words,set_course_plan,start_session,update_profile" {
 		t.Errorf("tools %v", names)
 	}
 }
@@ -204,6 +204,12 @@ func TestToolInputLimits(t *testing.T) {
 		{"end_session", map[string]any{"summary": "a", "reviews": []any{map[string]any{"word": "a", "result": "easy"}}}, false},
 		{"end_session", map[string]any{"summary": "   "}, false},
 		{"search_words", map[string]any{"query": "   "}, false},
+		{"set_course_plan", map[string]any{"title": "3 months", "goal": "basic conversation", "units": []any{map[string]any{"week": 1, "situation": "introduce yourself", "grammar_points": []string{"は"}, "can_do": "I can introduce myself.", "checkpoint": "a self-introduction"}}}, true},
+		{"set_course_plan", map[string]any{"title": "3 months", "goal": "basic conversation", "units": []any{map[string]any{"week": 1, "situation": "introduce yourself", "grammar_points": []string{"は"}, "can_do": "I can introduce myself.", "checkpoint": "a self-introduction"}}}, false}, // a plan exists and replace_existing is false
+		{"set_course_plan", map[string]any{"title": "x", "goal": "y", "units": []any{}}, false},
+		{"get_progress", map[string]any{}, true},
+		{"get_progress", map[string]any{"days": 6}, false},
+		{"end_session", map[string]any{"summary": "a", "unit_completed": true}, true},
 		{"update_profile", map[string]any{"level": "beginner", "goal": "basic conversation", "timezone": "Asia/Kolkata"}, true},
 		{"update_profile", map[string]any{"level": "expert"}, false},
 		{"update_profile", map[string]any{"timezone": "Mars/Olympus"}, false},

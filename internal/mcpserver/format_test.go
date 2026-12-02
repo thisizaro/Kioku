@@ -91,3 +91,18 @@ func TestStartTextKeepsOneLinePerField(t *testing.T) {
 		t.Errorf("long teaching notes are not shortened: %d characters", n)
 	}
 }
+
+func TestStartTextShowsTheCourse(t *testing.T) {
+	b := app.Bundle{Course: &app.CourseUnit{Week: 3, TotalWeeks: 12, Situation: "daily routine", CanDo: "I can describe my day.",
+		Checkpoint: "Describe yesterday.", WordsAdded: 7, WordsTarget: 20, Pace: "behind", WeeksBehind: 1}}
+	text := StartText(b)
+	for _, want := range []string{"Course week 3 of 12 (1 week behind): daily routine. Words 7 of 20.", "Can-do: I can describe my day.", "Checkpoint: Describe yesterday."} {
+		if !strings.Contains(text, want) {
+			t.Errorf("missing %q in\n%s", want, text)
+		}
+	}
+	b.Course = nil
+	if strings.Contains(StartText(b), "Course") {
+		t.Error("a course line without a plan")
+	}
+}

@@ -132,6 +132,9 @@ func (f textFormat) render(b app.Bundle) string {
 			line("Suggested: weave %s into conversation; ask the rest as production.", strings.Join(woven, ", "))
 		}
 	}
+	if c := courseOut(b.Course); c != nil {
+		line("%s Can-do: %s Checkpoint: %s", courseLine(c), cutm(c.CanDo, maxLineRunes), cutm(c.Checkpoint, maxLineRunes))
+	}
 	if len(b.FocusMistakes) > 0 {
 		var fm []string
 		for _, m := range b.FocusMistakes {

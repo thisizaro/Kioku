@@ -25,6 +25,7 @@ type EndInput struct {
 	GoodSentences       []string
 	LongestJPStretchMin *float64
 	EnglishSwitches     *int
+	UnitCompleted       bool // the learner passed the current unit's checkpoint
 }
 
 // Saved counts what end_session stored.
@@ -41,7 +42,8 @@ type Ended struct {
 	Minutes     int
 	LocalDate   domain.Date
 	Streak      domain.Streak
-	DueTomorrow int // due by the end of tomorrow, overdue included
+	DueTomorrow int          // due by the end of tomorrow, overdue included
+	Course      *CourseEnded // nil unless UnitCompleted
 }
 
 // End saves a whole lesson in one transaction: words, reviews, notes, then the session is
@@ -75,6 +77,9 @@ func (l *Lessons) End(ctx context.Context, userID uuid.UUID, in EndInput) (Ended
 		if err != nil {
 			return err
 		}
+		// A session that is already closed means this is a retry of an end_session that
+		// succeeded: mistakes and the note append were saved then and are not applied again.
+		retry := ses.Status != store.SessionOpen
 		added, err := l.Words.AddIn(ctx, tx, user, ses, in.NewWords)
 		if err != nil {
 			return err
@@ -83,7 +88,12 @@ func (l *Lessons) End(ctx context.Context, userID uuid.UUID, in EndInput) (Ended
 		if err != nil {
 			return err
 		}
-		mistakes, err := l.logIn(ctx, tx, user, ses, in.Mistakes)
+		var mistakes []MistakeResult
+		if retry {
+			mistakes, err = alreadySaved(ctx, tx, user.ID, in.Mistakes)
+		} else {
+			mistakes, err = l.logIn(ctx, tx, user, ses, in.Mistakes)
+		}
 		if err != nil {
 			return err
 		}
@@ -94,7 +104,17 @@ func (l *Lessons) End(ctx context.Context, userID uuid.UUID, in EndInput) (Ended
 			}
 		}
 		if in.Profile != nil {
-			if _, _, err := l.applyProfile(ctx, tx, user, *in.Profile); err != nil {
+			patch := *in.Profile
+			if retry {
+				patch.TeachingNotesAppend = nil
+			}
+			if _, _, err := l.applyProfile(ctx, tx, user, patch); err != nil {
+				return err
+			}
+		}
+		var course *CourseEnded
+		if in.UnitCompleted {
+			if course, err = l.completeUnit(ctx, tx, user.ID, ses); err != nil {
 				return err
 			}
 		}
@@ -131,7 +151,7 @@ func (l *Lessons) End(ctx context.Context, userID uuid.UUID, in EndInput) (Ended
 			SessionID: ses.ID, Unknown: rec.Unknown, Mistakes: mistakes, Minutes: closed.Minutes, LocalDate: closed.LocalDate,
 			Saved: Saved{WordsAdded: len(added.New), WordsKnown: len(added.Known), Reviews: len(rec.Done),
 				Duplicates: len(rec.Duplicates), Mistakes: logged},
-			Streak: domain.StreakOf(days, today), DueTomorrow: due,
+			Streak: domain.StreakOf(days, today), DueTomorrow: due, Course: course,
 		}
 		return nil
 	})

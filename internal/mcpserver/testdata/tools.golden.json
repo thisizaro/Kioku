@@ -376,6 +376,16 @@
                 "null",
                 "array"
               ]
+            },
+            "transcription_quirks_remove": {
+              "description": "quirks that no longer happen",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "null",
+                "array"
+              ]
             }
           },
           "type": [
@@ -422,6 +432,10 @@
         "summary": {
           "description": "2 to 4 sentences: what you did and how it went (up to 600 chars)",
           "type": "string"
+        },
+        "unit_completed": {
+          "description": "true only after the learner passed the current unit's checkpoint conversation",
+          "type": "boolean"
         }
       },
       "required": [
@@ -433,6 +447,41 @@
     "outputSchema": {
       "additionalProperties": false,
       "properties": {
+        "course": {
+          "additionalProperties": false,
+          "properties": {
+            "next_unit": {
+              "additionalProperties": false,
+              "properties": {
+                "situation": {
+                  "type": "string"
+                },
+                "week": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "week",
+                "situation"
+              ],
+              "type": [
+                "null",
+                "object"
+              ]
+            },
+            "unit_completed": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "unit_completed",
+            "next_unit"
+          ],
+          "type": [
+            "null",
+            "object"
+          ]
+        },
         "due_tomorrow": {
           "type": "integer"
         },
@@ -556,11 +605,289 @@
         "mistakes",
         "session",
         "streak",
-        "due_tomorrow"
+        "due_tomorrow",
+        "course"
       ],
       "type": "object"
     },
     "title": "Save and finish the lesson"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Get the learner's progress over the last days (default 30): practice days, minutes, streak, vocabulary, review pass rate, speaking metrics by week, mistakes and the course unit. Call it when the learner asks how they are doing, and use its real numbers.",
+    "inputSchema": {
+      "properties": {
+        "days": {
+          "description": "7 to 365, default 30",
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "name": "get_progress",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "course": {
+          "additionalProperties": false,
+          "properties": {
+            "can_do": {
+              "type": "string"
+            },
+            "checkpoint": {
+              "type": "string"
+            },
+            "grammar_points": {
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "null",
+                "array"
+              ]
+            },
+            "pace": {
+              "type": "string"
+            },
+            "situation": {
+              "type": "string"
+            },
+            "total_weeks": {
+              "type": "integer"
+            },
+            "week": {
+              "type": "integer"
+            },
+            "weeks_behind": {
+              "type": "integer"
+            },
+            "words_added": {
+              "type": "integer"
+            },
+            "words_target": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "week",
+            "total_weeks",
+            "situation",
+            "grammar_points",
+            "can_do",
+            "checkpoint",
+            "words_added",
+            "words_target",
+            "pace",
+            "weeks_behind"
+          ],
+          "type": [
+            "null",
+            "object"
+          ]
+        },
+        "mistakes": {
+          "additionalProperties": false,
+          "properties": {
+            "active": {
+              "type": "integer"
+            },
+            "fixed_in_range": {
+              "type": "integer"
+            },
+            "top": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "errors": {
+                    "type": "integer"
+                  },
+                  "pattern_key": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "pattern_key",
+                  "errors"
+                ],
+                "type": "object"
+              },
+              "type": [
+                "null",
+                "array"
+              ]
+            }
+          },
+          "required": [
+            "active",
+            "fixed_in_range",
+            "top"
+          ],
+          "type": "object"
+        },
+        "practice": {
+          "additionalProperties": false,
+          "properties": {
+            "days_practised": {
+              "type": "integer"
+            },
+            "minutes": {
+              "type": "integer"
+            },
+            "sessions": {
+              "type": "integer"
+            },
+            "streak": {
+              "additionalProperties": false,
+              "properties": {
+                "current": {
+                  "type": "integer"
+                },
+                "longest": {
+                  "type": "integer"
+                },
+                "practiced_today": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "current",
+                "longest",
+                "practiced_today"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "days_practised",
+            "sessions",
+            "minutes",
+            "streak"
+          ],
+          "type": "object"
+        },
+        "range": {
+          "additionalProperties": false,
+          "properties": {
+            "from": {
+              "type": "string"
+            },
+            "to": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "from",
+            "to"
+          ],
+          "type": "object"
+        },
+        "reviews": {
+          "additionalProperties": false,
+          "properties": {
+            "count": {
+              "type": "integer"
+            },
+            "hint_rate": {
+              "type": "number"
+            },
+            "pass_rate": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "count",
+            "pass_rate",
+            "hint_rate"
+          ],
+          "type": "object"
+        },
+        "speaking": {
+          "additionalProperties": false,
+          "properties": {
+            "weeks": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "avg_english_switches": {
+                    "type": [
+                      "null",
+                      "number"
+                    ]
+                  },
+                  "avg_jp_stretch_min": {
+                    "type": [
+                      "null",
+                      "number"
+                    ]
+                  },
+                  "week_start": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "week_start",
+                  "avg_jp_stretch_min",
+                  "avg_english_switches"
+                ],
+                "type": "object"
+              },
+              "type": [
+                "null",
+                "array"
+              ]
+            }
+          },
+          "required": [
+            "weeks"
+          ],
+          "type": "object"
+        },
+        "vocabulary": {
+          "additionalProperties": false,
+          "properties": {
+            "added_in_range": {
+              "type": "integer"
+            },
+            "due_today": {
+              "type": "integer"
+            },
+            "learning": {
+              "type": "integer"
+            },
+            "mature": {
+              "type": "integer"
+            },
+            "total": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "total",
+            "added_in_range",
+            "mature",
+            "learning",
+            "due_today"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "range",
+        "practice",
+        "vocabulary",
+        "reviews",
+        "speaking",
+        "mistakes",
+        "course"
+      ],
+      "type": "object"
+    },
+    "title": "Show the learner's progress"
   },
   {
     "annotations": {
@@ -907,6 +1234,120 @@
   {
     "annotations": {
       "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Save a multi-week course plan you designed with the learner. Each week is one unit: a real situation, 1 to 2 grammar points, about 20 target words, one can-do statement, and an end-of-week checkpoint conversation. Replaces the current active plan only if replace_existing is true.",
+    "inputSchema": {
+      "properties": {
+        "goal": {
+          "description": "what the plan leads to (up to 200 chars)",
+          "type": "string"
+        },
+        "replace_existing": {
+          "description": "true only after the learner agreed to replace their current plan",
+          "type": "boolean"
+        },
+        "start_date": {
+          "description": "YYYY-MM-DD, default today (local)",
+          "type": "string"
+        },
+        "title": {
+          "description": "e.g. Basic conversation in 3 months (up to 120 chars)",
+          "type": "string"
+        },
+        "units": {
+          "description": "1 to 52 units, one per week",
+          "items": {
+            "properties": {
+              "can_do": {
+                "description": "one can-do statement",
+                "type": "string"
+              },
+              "checkpoint": {
+                "description": "the end-of-week checkpoint conversation",
+                "type": "string"
+              },
+              "grammar_points": {
+                "description": "1 to 2 grammar points, up to 4",
+                "items": {
+                  "type": "string"
+                },
+                "type": [
+                  "null",
+                  "array"
+                ]
+              },
+              "situation": {
+                "description": "a real situation, e.g. introduce yourself",
+                "type": "string"
+              },
+              "target_words": {
+                "description": "5 to 50, default 20",
+                "type": "integer"
+              },
+              "week": {
+                "description": "1, 2, 3 and so on",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "week",
+              "situation",
+              "grammar_points",
+              "can_do",
+              "checkpoint"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        }
+      },
+      "required": [
+        "title",
+        "goal",
+        "units"
+      ],
+      "type": "object"
+    },
+    "name": "set_course_plan",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "current_week": {
+          "type": "integer"
+        },
+        "end_date": {
+          "type": "string"
+        },
+        "start_date": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "total_weeks": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "title",
+        "total_weeks",
+        "current_week",
+        "start_date",
+        "end_date"
+      ],
+      "type": "object"
+    },
+    "title": "Save a course plan"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
       "idempotentHint": true,
       "openWorldHint": false,
       "readOnlyHint": false
@@ -932,6 +1373,63 @@
     "outputSchema": {
       "additionalProperties": false,
       "properties": {
+        "course": {
+          "additionalProperties": false,
+          "properties": {
+            "can_do": {
+              "type": "string"
+            },
+            "checkpoint": {
+              "type": "string"
+            },
+            "grammar_points": {
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "null",
+                "array"
+              ]
+            },
+            "pace": {
+              "type": "string"
+            },
+            "situation": {
+              "type": "string"
+            },
+            "total_weeks": {
+              "type": "integer"
+            },
+            "week": {
+              "type": "integer"
+            },
+            "weeks_behind": {
+              "type": "integer"
+            },
+            "words_added": {
+              "type": "integer"
+            },
+            "words_target": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "week",
+            "total_weeks",
+            "situation",
+            "grammar_points",
+            "can_do",
+            "checkpoint",
+            "words_added",
+            "words_target",
+            "pace",
+            "weeks_behind"
+          ],
+          "type": [
+            "null",
+            "object"
+          ]
+        },
         "focus_mistakes": {
           "items": {
             "additionalProperties": false,
@@ -1231,7 +1729,8 @@
         "reviews",
         "focus_mistakes",
         "known_pattern_keys",
-        "stats"
+        "stats",
+        "course"
       ],
       "type": "object"
     },
@@ -1240,7 +1739,7 @@
   {
     "annotations": {
       "destructiveHint": false,
-      "idempotentHint": true,
+      "idempotentHint": false,
       "openWorldHint": false,
       "readOnlyHint": false
     },
@@ -1338,6 +1837,16 @@
         },
         "transcription_quirks_add": {
           "description": "recurring speech-recognition errors, each up to 120 chars",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "transcription_quirks_remove": {
+          "description": "quirks that no longer happen",
           "items": {
             "type": "string"
           },

@@ -103,8 +103,8 @@ func mistakesInEnd(t *testing.T, db store.DB) {
 		t.Fatalf("%+v %v", e, err)
 	}
 	clk.add(time.Minute)
-	again, err := l.End(context.Background(), u.ID, in) // a retry: the same error again
-	if err != nil || again.Mistakes[0].Errors != 2 {
+	again, err := l.End(context.Background(), u.ID, in) // a retry saves nothing twice
+	if err != nil || again.Mistakes[0].Errors != 1 || again.Saved.Mistakes != 0 {
 		t.Errorf("%+v %v", again, err)
 	}
 	bad := lessonInput("")
