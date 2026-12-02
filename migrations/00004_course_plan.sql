@@ -28,6 +28,7 @@ CREATE TABLE plan_units (
 ALTER TABLE sessions ADD COLUMN plan_unit_id uuid REFERENCES plan_units(id) ON DELETE SET NULL;
 ALTER TABLE words ADD COLUMN plan_unit_id uuid REFERENCES plan_units(id) ON DELETE SET NULL;
 CREATE INDEX words_plan_unit ON words(plan_unit_id) WHERE plan_unit_id IS NOT NULL;
+CREATE INDEX sessions_plan_unit ON sessions(plan_unit_id) WHERE plan_unit_id IS NOT NULL;
 
 -- +goose Down
 ALTER TABLE words DROP COLUMN plan_unit_id;

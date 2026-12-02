@@ -880,7 +880,7 @@ func (t tx) ListWords(ctx context.Context, userID uuid.UUID, f store.WordFilter,
 	where, order := "TRUE", "w.created_at DESC, w.id"
 	switch f.Kind {
 	case "due":
-		where, order = "c.due < $2", "c.due, c.id"
+		where, order = "NOT c.suspended AND c.due < $2", "c.due, c.id"
 	case "learning":
 		where = "c.state IN (1, 3)"
 	case "mature":

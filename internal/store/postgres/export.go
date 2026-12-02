@@ -16,6 +16,9 @@ import (
 // The export queries read every row of one user in a stable order. All are parameterised
 // and scoped by user_id; mistake events have no user_id and are scoped through their pattern.
 
+// Both transaction types export (AsExporter relies on it at run time).
+var _ store.Exporter = tx{}
+
 func (t tx) AllUsers(ctx context.Context) ([]store.User, error) {
 	rows, err := t.Query(ctx, `SELECT id, display_name, timezone, created_at FROM users ORDER BY created_at, id`)
 	if err != nil {

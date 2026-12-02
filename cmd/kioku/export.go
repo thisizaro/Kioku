@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"time"
 
@@ -51,11 +52,41 @@ func export(ctx context.Context, args []string, getenv func(string) string, out 
 	if err := writeExport(ctx, db, id, time.Now(), version, &doc); err != nil {
 		return err
 	}
-	if err := os.WriteFile(*file, doc.Bytes(), 0o600); err != nil {
-		return fmt.Errorf("write export: %w", err)
+	if err := writeExportFile(*file, doc.Bytes()); err != nil {
+		return err
 	}
 	_, err = fmt.Fprintf(out, "wrote %s\n", *file)
 	return err
+}
+
+// writeExportFile writes the export so that only its owner can read it, also when the file
+// existed with a looser mode: os.WriteFile would keep that mode. Errors leave out the path,
+// because main logs them and the path can name the learner or the backup location.
+func writeExportFile(path string, data []byte) (err error) {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600) //nolint:gosec // G304: the path is the operator's --out flag
+	if err != nil {
+		return pathless(err)
+	}
+	defer func() {
+		if cerr := f.Close(); err == nil && cerr != nil {
+			err = pathless(cerr)
+		}
+	}()
+	if err := f.Chmod(0o600); err != nil {
+		return pathless(err)
+	}
+	if _, err := f.Write(data); err != nil {
+		return pathless(err)
+	}
+	return nil
+}
+
+// pathless wraps a file error without the *fs.PathError's path, keeping the cause.
+func pathless(err error) error {
+	if pe, ok := errors.AsType[*fs.PathError](err); ok {
+		err = pe.Err
+	}
+	return fmt.Errorf("write export file: %w", err)
 }
 
 // writeExport reads everything about the user in one transaction and writes it as one JSON

@@ -103,30 +103,21 @@ func (l *Lessons) Today(ctx context.Context, userID uuid.UUID) (TodayView, error
 	var v TodayView
 	err := l.read(ctx, userID, "today", func(tx store.Tx, user store.User, loc *time.Location, today domain.Date) error {
 		v.Name, v.Date = user.DisplayName, today
-		days, err := tx.PracticeDays(ctx, user.ID)
-		if err != nil {
+		var err error
+		if v.Streak, _, err = practiceStreak(ctx, tx, user.ID, today); err != nil {
 			return err
 		}
-		v.Streak = domain.StreakOf(days, today)
-		if _, v.DueToday, err = tx.DueCards(ctx, user.ID, today.AddDays(1).Start(loc), 0); err != nil {
+		if v.DueToday, err = dueBy(ctx, tx, user.ID, loc, today, 1); err != nil {
 			return err
 		}
-		if _, v.DueTomorrow, err = tx.DueCards(ctx, user.ID, today.AddDays(2).Start(loc), 0); err != nil {
+		if v.DueTomorrow, err = dueBy(ctx, tx, user.ID, loc, today, 2); err != nil {
 			return err
 		}
 		if v.Course, err = courseOf(ctx, tx, user.ID, today); err != nil {
 			return err
 		}
-		last, notes, err := tx.LastFinishedSession(ctx, user.ID, uuid.Nil)
-		switch {
-		case err == nil:
-			v.Last = &LastSession{Date: last.LocalDate, DaysAgo: today.Sub(last.LocalDate), Summary: notes.Summary,
-				NextPlan: notes.NextPlan, GoodSentences: notes.GoodSentences, LongestJPStretchMin: notes.LongestJPStretchMin,
-				EnglishSwitches: notes.EnglishSwitches}
-		case !errors.Is(err, store.ErrNotFound):
-			return err
-		}
-		return nil
+		v.Last, err = lastSession(ctx, tx, user.ID, uuid.Nil, today)
+		return err
 	})
 	return v, err
 }
@@ -168,9 +159,11 @@ func (l *Lessons) WordList(ctx context.Context, userID uuid.UUID, query, filter 
 			return err
 		}
 		if query == "" {
-			if _, out.Total, err = tx.ListWords(ctx, user.ID, store.WordFilter{}, 0); err != nil {
+			t, err := tx.WordTally(ctx, user.ID, today.Start(loc), matureStability)
+			if err != nil {
 				return err
 			}
+			out.Total = t.Total
 		}
 		out.Rows = make([]WordRow, len(found))
 		for i, f := range found {

@@ -127,8 +127,15 @@ func New(o Options) http.Handler {
 		serveMCP(w, r, token)
 	})
 	if o.Dashboard != nil {
-		mux.Handle(routeApp, o.Dashboard)
-		mux.Handle(routeAppTree, o.Dashboard)
+		// The dashboard routes with a ServeMux of its own, which overwrites r.Pattern. Put the
+		// outer pattern back afterwards so the request log still says "dashboard".
+		dash := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			outer := r.Pattern
+			defer func() { r.Pattern = outer }()
+			o.Dashboard.ServeHTTP(w, r)
+		})
+		mux.Handle(routeApp, dash)
+		mux.Handle(routeAppTree, dash)
 	}
 	return logRequests(o.Logger, o.Clock, checkHost(o.AllowedHosts, o.Logger, mux))
 }

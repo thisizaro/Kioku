@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -200,7 +201,7 @@ func TestPagesShowTheLearnersData(t *testing.T) {
 		}
 		h := w.Header()
 		if !strings.Contains(h.Get("Content-Security-Policy"), "default-src 'none'") || h.Get("X-Content-Type-Options") != "nosniff" ||
-			h.Get("Cache-Control") != "no-store" || h.Get("Referrer-Policy") != "no-referrer" {
+			h.Get("Cache-Control") != "no-store" || h.Get("Referrer-Policy") != "same-origin" {
 			t.Errorf("%s: headers %v", path, h)
 		}
 	}
@@ -250,5 +251,79 @@ func TestSparkline(t *testing.T) {
 	}
 	if got := sparkline([]*float64{f(2), f(2)}); got.Points != "0,10 100,10" {
 		t.Errorf("flat: %+v", got)
+	}
+}
+
+func TestCorrectLoginsDoNotSpendTheFailedBudget(t *testing.T) {
+	s := newSite(t, false)
+	wrong := func() int {
+		return s.do(t, "POST", "/app/login", url.Values{"token": {strings.Repeat("A", 43)}}, nil, "").Code
+	}
+	for i := range failedBurst - 1 {
+		if code := wrong(); code != http.StatusUnauthorized {
+			t.Fatalf("failure %d: %d", i+1, code)
+		}
+	}
+	for range 3 * failedBurst {
+		s.login(t)
+	}
+	if code := wrong(); code != http.StatusUnauthorized {
+		t.Errorf("the last failure in the budget: %d, want 401", code)
+	}
+	if code := wrong(); code != http.StatusTooManyRequests {
+		t.Errorf("one failure over the budget: %d, want 429", code)
+	}
+}
+
+// gate holds every token check until all n requests are inside it (or a moment passes), so
+// parallel requests that were all let in by a check-then-spend limiter are still in flight
+// when the first of them spends.
+type gate struct {
+	n       int
+	mu      sync.Mutex
+	entered int
+	open    chan struct{}
+}
+
+func (g *gate) Resolve(context.Context, string) (uuid.UUID, error) {
+	g.mu.Lock()
+	g.entered++
+	if g.entered == g.n {
+		close(g.open)
+	}
+	g.mu.Unlock()
+	select {
+	case <-g.open:
+	case <-time.After(300 * time.Millisecond):
+	}
+	return uuid.Nil, auth.ErrUnauthorized
+}
+
+func TestParallelFailedLoginsCannotExceedTheBudget(t *testing.T) {
+	const n = 40
+	g := &gate{n: n, open: make(chan struct{})}
+	clk := &clockAt{time.Date(2026, 12, 9, 14, 0, 0, 0, time.UTC)}
+	h := New(Options{Lessons: nil, Tokens: g, Secret: []byte(strings.Repeat("s", 32)), Clock: clk,
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	codes := map[int]int{}
+	for range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			r := httptest.NewRequestWithContext(context.Background(), "POST", "http://kioku.test/app/login",
+				strings.NewReader(url.Values{"token": {"x"}}.Encode()))
+			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			mu.Lock()
+			codes[w.Code]++
+			mu.Unlock()
+		}()
+	}
+	wg.Wait()
+	if codes[http.StatusUnauthorized] != failedBurst || codes[http.StatusTooManyRequests] != n-failedBurst {
+		t.Errorf("status codes %v, want %d x 401 and %d x 429", codes, failedBurst, n-failedBurst)
 	}
 }

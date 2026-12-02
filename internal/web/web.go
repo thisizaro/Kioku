@@ -103,7 +103,9 @@ func headers(next http.Handler) http.Handler {
 		h := w.Header()
 		h.Set("Content-Security-Policy", csp)
 		h.Set("X-Content-Type-Options", "nosniff")
-		h.Set("Referrer-Policy", "no-referrer")
+		// same-origin, not no-referrer: under no-referrer browsers send "Origin: null" on form
+		// posts, which the same-origin check must refuse, so nobody could sign in.
+		h.Set("Referrer-Policy", "same-origin")
 		h.Set("X-Frame-Options", "DENY")
 		if r.URL.Path != "/app/static/style.css" {
 			h.Set("Cache-Control", "no-store")
@@ -133,18 +135,24 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 		s.render(w, r, http.StatusBadRequest, "login", "That form was too large.")
 		return
 	}
-	// Failed logins share one budget, so guessing is slow and the database stays free.
-	if s.failed.TokensAt(s.Clock.Now()) < 1 {
+	// Failed logins share one budget, so guessing is slow and the database stays free. One
+	// token is reserved before the check, in a single step, so parallel guesses cannot all be
+	// let in by a check that none of them has spent yet. A correct login or a failure that is
+	// not the token's fault gives the token back; a rejected token keeps it spent.
+	now := s.Clock.Now()
+	res := s.failed.ReserveN(now, 1)
+	if !res.OK() || res.DelayFrom(now) > 0 {
+		res.CancelAt(now)
 		w.Header().Set("Retry-After", "5")
 		s.render(w, r, http.StatusTooManyRequests, "login", "Too many attempts. Wait a few seconds.")
 		return
 	}
 	user, err := s.Tokens.Resolve(r.Context(), r.PostForm.Get("token"))
 	if errors.Is(err, auth.ErrUnauthorized) {
-		s.failed.AllowN(s.Clock.Now(), 1)
 		s.render(w, r, http.StatusUnauthorized, "login", "That token was not recognised.")
 		return
 	}
+	res.CancelAt(now)
 	if err != nil {
 		s.Logger.ErrorContext(r.Context(), "dashboard login failed", "err", logging.Describe(err))
 		s.render(w, r, http.StatusServiceUnavailable, "login", "Kioku could not check the token. Try again.")

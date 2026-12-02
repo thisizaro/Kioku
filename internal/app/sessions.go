@@ -196,12 +196,8 @@ func (s *Sessions) Streak(ctx context.Context, userID uuid.UUID) (domain.Streak,
 		if err != nil {
 			return fmt.Errorf("user time zone: %w", err)
 		}
-		days, err := tx.PracticeDays(ctx, user.ID)
-		if err != nil {
-			return err
-		}
-		out = domain.StreakOf(days, domain.LocalDate(s.Clock.Now(), loc))
-		return nil
+		out, _, err = practiceStreak(ctx, tx, user.ID, domain.LocalDate(s.Clock.Now(), loc))
+		return err
 	})
 	if err != nil {
 		return domain.Streak{}, fmt.Errorf("streak: %w", err)

@@ -139,12 +139,12 @@ func (l *Lessons) End(ctx context.Context, userID uuid.UUID, in EndInput) (Ended
 		if err != nil {
 			return err
 		}
-		days, err := tx.PracticeDays(ctx, user.ID)
+		today := domain.LocalDate(l.Clock.Now(), loc)
+		streak, _, err := practiceStreak(ctx, tx, user.ID, today)
 		if err != nil {
 			return err
 		}
-		today := domain.LocalDate(l.Clock.Now(), loc)
-		_, due, err := tx.DueCards(ctx, user.ID, today.AddDays(2).Start(loc), 0)
+		due, err := dueBy(ctx, tx, user.ID, loc, today, 2)
 		if err != nil {
 			return err
 		}
@@ -152,7 +152,7 @@ func (l *Lessons) End(ctx context.Context, userID uuid.UUID, in EndInput) (Ended
 			SessionID: ses.ID, Unknown: rec.Unknown, Mistakes: mistakes, Minutes: closed.Minutes, LocalDate: closed.LocalDate,
 			Saved: Saved{WordsAdded: len(added.New), WordsKnown: len(added.Known), Reviews: len(rec.Done),
 				Duplicates: len(rec.Duplicates), Mistakes: logged},
-			Streak: domain.StreakOf(days, today), DueTomorrow: due, Course: course,
+			Streak: streak, DueTomorrow: due, Course: course,
 		}
 		return nil
 	})

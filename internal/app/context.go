@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
 	"github.com/google/uuid"
@@ -140,22 +139,14 @@ func (l *Lessons) fill(ctx context.Context, tx store.Tx, userID uuid.UUID, ses s
 	b.OnboardingNeeded = onboardingNeeded(p)
 	b.Learner = learnerOf(user, p, today)
 
-	days, err := tx.PracticeDays(ctx, user.ID)
-	if err != nil {
+	if b.Streak, _, err = practiceStreak(ctx, tx, user.ID, today); err != nil {
 		return err
 	}
-	b.Streak = domain.StreakOf(days, today)
 	if b.Course, err = courseOf(ctx, tx, user.ID, today); err != nil {
 		return err
 	}
 
-	last, notes, err := tx.LastFinishedSession(ctx, user.ID, ses.ID)
-	switch {
-	case err == nil:
-		b.LastSession = &LastSession{Date: last.LocalDate, DaysAgo: today.Sub(last.LocalDate), Summary: notes.Summary,
-			NextPlan: notes.NextPlan, GoodSentences: notes.GoodSentences, LongestJPStretchMin: notes.LongestJPStretchMin,
-			EnglishSwitches: notes.EnglishSwitches}
-	case !errors.Is(err, store.ErrNotFound):
+	if b.LastSession, err = lastSession(ctx, tx, user.ID, ses.ID, today); err != nil {
 		return err
 	}
 

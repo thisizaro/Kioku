@@ -22,6 +22,9 @@ func sortRows[T any](rows []T, key func(T) (time.Time, uuid.UUID)) {
 	})
 }
 
+// Both transaction types export (AsExporter relies on it at run time).
+var _ store.Exporter = (*tx)(nil)
+
 func (t *tx) AllUsers(ctx context.Context) ([]store.User, error) {
 	if err := t.check(ctx); err != nil {
 		return nil, err

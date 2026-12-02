@@ -951,7 +951,7 @@ func (t *tx) ListWords(ctx context.Context, userID uuid.UUID, f store.WordFilter
 		match := true
 		switch f.Kind {
 		case "due":
-			match = c.Due.Before(f.DueBefore)
+			match = c.Due.Before(f.DueBefore) // the fake never suspends a card, so none is skipped
 		case "learning":
 			match = c.State == 1 || c.State == 3
 		case "mature":

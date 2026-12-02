@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -58,24 +59,16 @@ func (l *Lessons) Progress(ctx context.Context, userID uuid.UUID, days int) (Pro
 		return Progress{}, bad("days", fmt.Sprintf("must be %d to %d", minProgressDays, maxProgressDays))
 	}
 	var p Progress
-	err := l.DB.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
-		user, err := tx.LockUser(ctx, userID)
-		if err != nil {
-			return err
-		}
-		loc, err := domain.Location(user.Timezone)
-		if err != nil {
-			return fmt.Errorf("user time zone: %w", err)
-		}
-		today := domain.LocalDate(l.Clock.Now(), loc)
-		p.From, p.To = today.AddDays(1-days), today
-		since := p.From.Start(loc)
+	err := l.read(ctx, userID, "get progress", func(tx store.Tx, user store.User, loc *time.Location, today domain.Date) error {
+		var since time.Time
+		p.From, since = window(today, days, loc)
+		p.To = today
 
-		practice, err := tx.PracticeDays(ctx, user.ID)
-		if err != nil {
+		var practice []domain.Date
+		var err error
+		if p.Streak, practice, err = practiceStreak(ctx, tx, user.ID, today); err != nil {
 			return err
 		}
-		p.Streak = domain.StreakOf(practice, today)
 		for _, d := range practice {
 			if !d.Before(p.From) && !today.Before(d) {
 				p.DaysPractised++
@@ -94,7 +87,7 @@ func (l *Lessons) Progress(ctx context.Context, userID uuid.UUID, days int) (Pro
 		if p.Words, err = tx.WordTally(ctx, user.ID, since, matureStability); err != nil {
 			return err
 		}
-		if _, p.DueToday, err = tx.DueCards(ctx, user.ID, today.AddDays(1).Start(loc), 0); err != nil {
+		if p.DueToday, err = dueBy(ctx, tx, user.ID, loc, today, 1); err != nil {
 			return err
 		}
 		r, err := tx.ReviewTally(ctx, user.ID, since)
@@ -121,7 +114,7 @@ func (l *Lessons) Progress(ctx context.Context, userID uuid.UUID, days int) (Pro
 		return err
 	})
 	if err != nil {
-		return Progress{}, fmt.Errorf("get progress: %w", err)
+		return Progress{}, err
 	}
 	return p, nil
 }

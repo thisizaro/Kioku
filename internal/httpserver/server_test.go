@@ -589,7 +589,12 @@ func TestReadinessDoesNotCacheACancelledCheck(t *testing.T) {
 
 func TestDashboardIsMountedUnderApp(t *testing.T) {
 	var logs bytes.Buffer
-	dash := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, "dashboard "+r.URL.Path) })
+	// Like the real dashboard, it routes with a ServeMux of its own, which overwrites r.Pattern.
+	// A path it does not know is answered by the mux's own 404.
+	dash := http.NewServeMux()
+	for _, p := range []string{"GET /app", "GET /app/words", "GET /app/static/"} {
+		dash.HandleFunc(p, func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, "dashboard "+r.URL.Path) })
+	}
 	h := New(Options{AllowedHosts: []string{"localhost"}, Logger: logging.New(&logs, slog.LevelInfo), Clock: clock.Real{}, Dashboard: dash,
 		MCP: mcpserver.New("test", clock.Real{}, logging.New(io.Discard, slog.LevelInfo))})
 	for _, path := range []string{"/app", "/app/words", "/app/static/style.css"} {
@@ -598,6 +603,10 @@ func TestDashboardIsMountedUnderApp(t *testing.T) {
 		if w.Code != http.StatusOK || w.Body.String() != "dashboard "+path || !strings.Contains(logs.String(), `"route":"dashboard"`) {
 			t.Errorf("%s: %d %q %s", path, w.Code, w.Body.String(), logs.String())
 		}
+	}
+	logs.Reset()
+	if w := request(h, "GET", "localhost", "/app/nothing-here", ""); w.Code != http.StatusNotFound || !strings.Contains(logs.String(), `"route":"dashboard"`) {
+		t.Errorf("unknown dashboard page: %d %s", w.Code, logs.String())
 	}
 	if w := request(h, "GET", "evil.example", "/app", ""); w.Code == http.StatusOK {
 		t.Error("the host check does not cover the dashboard")

@@ -5,6 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -104,5 +107,31 @@ func TestExportRefusesAnUnknownUser(t *testing.T) {
 	err := writeExport(context.Background(), memstore.New(), uuid.New(), now, "test", &out)
 	if !errors.Is(err, store.ErrNotFound) || !strings.Contains(err.Error(), "no user with id") || out.Len() != 0 {
 		t.Errorf("err %v, wrote %q", err, out.String())
+	}
+}
+
+func TestWriteExportFileIsOwnerOnly(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "backup.json")
+	if err := os.WriteFile(path, []byte("an older, longer document that must not survive"), 0o644); err != nil { //nolint:gosec // the test needs a readable old file
+		t.Fatal(err)
+	}
+	if err := writeExportFile(path, []byte(`{"new":true}`)); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(path) //nolint:gosec // a path under t.TempDir()
+	st, serr := os.Stat(path)
+	if err != nil || serr != nil || string(got) != `{"new":true}` || st.Mode().Perm() != 0o600 {
+		t.Errorf("content %q, mode %v, %v %v", got, st.Mode(), err, serr)
+	}
+}
+
+func TestWriteExportFileErrorHidesThePath(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "missing-dir-7f3a", "backup-7f3a.json")
+	err := writeExportFile(path, []byte("{}"))
+	if err == nil || strings.Contains(err.Error(), "7f3a") || !strings.Contains(err.Error(), "write export file") {
+		t.Errorf("err = %v", err)
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the cause is lost: %v", err)
 	}
 }
