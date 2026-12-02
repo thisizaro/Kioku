@@ -7,6 +7,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 	"testing"
@@ -108,6 +109,28 @@ func TestServeAcceptsOnlyTheConnectorToken(t *testing.T) {
 	}
 	if got := call(dashboard); got != 401 {
 		t.Errorf("dashboard token: %d", got)
+	}
+	// The dashboard takes the dashboard token and refuses the connector token.
+	noRedirect := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	login := func(tok string) (int, string) {
+		req, err := http.NewRequestWithContext(ctx, "POST", "http://localhost:"+vars["PORT"]+"/app/login",
+			strings.NewReader(url.Values{"token": {tok}}.Encode()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		resp, err := noRedirect.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		return resp.StatusCode, resp.Header.Get("Set-Cookie")
+	}
+	if code, cookie := login(dashboard); code != http.StatusSeeOther || !strings.Contains(cookie, "kioku_session=") {
+		t.Errorf("dashboard login: %d %q", code, cookie)
+	}
+	if code, _ := login(connector); code != http.StatusUnauthorized {
+		t.Errorf("connector token on the dashboard: %d", code)
 	}
 	cancel()
 	if err := <-done; err != nil {

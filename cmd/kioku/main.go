@@ -3,14 +3,17 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"log/slog"
 	"net"
+	"net/http"
 	"os"
 	"os/signal"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -28,6 +31,7 @@ import (
 	"github.com/thisizaro/kioku/internal/mcpserver"
 	"github.com/thisizaro/kioku/internal/srs"
 	"github.com/thisizaro/kioku/internal/store/postgres"
+	"github.com/thisizaro/kioku/internal/web"
 )
 
 var version = "dev"
@@ -50,28 +54,31 @@ var errUsage = errors.New(`usage:
   kioku migrate up | down | status
   kioku user create --name NAME [--tz ZONE]
   kioku token rotate --user ID --label claude-connector|dashboard
-  kioku token revoke --user ID --label claude-connector|dashboard`)
+  kioku token revoke --user ID --label claude-connector|dashboard
+  kioku report [--days N]           (N from 1 to 365, default 7)
+  kioku export --user ID [--out FILE]`)
 
 // run executes one command. Command output, which can hold new tokens, goes to out; logs go
 // to logs, so a token never reaches a log stream. Failures other than usage errors are logged
 // as a single JSON line, so a failed deploy shows up in Cloud Logging with ERROR severity.
 func run(ctx context.Context, args []string, getenv func(string) string, out, logs io.Writer) error {
+	if len(args) == 0 {
+		return errUsage
+	}
 	var err error
-	switch command := strings.Join(args, " "); command {
-	case "serve":
+	switch command := strings.Join(args, " "); {
+	case command == "serve":
 		err = serve(ctx, getenv, logs)
-	case "migrate up", "migrate down", "migrate status":
+	case command == "migrate up" || command == "migrate down" || command == "migrate status":
 		err = migrate(ctx, strings.TrimPrefix(command, "migrate "), getenv, logs)
+	case args[0] == "report":
+		err = report(ctx, args[1:], getenv, out)
+	case args[0] == "export":
+		err = export(ctx, args[1:], getenv, out)
+	case len(args) >= 2 && slices.Contains([]string{"user create", "token rotate", "token revoke"}, args[0]+" "+args[1]):
+		err = manage(ctx, args[0]+" "+args[1], args[2:], getenv, out)
 	default:
-		if len(args) < 2 {
-			return errUsage
-		}
-		switch args[0] + " " + args[1] {
-		case "user create", "token rotate", "token revoke":
-			err = manage(ctx, args[0]+" "+args[1], args[2:], getenv, out)
-		default:
-			return errUsage
-		}
+		return errUsage
 	}
 	if err != nil {
 		logging.New(logs, slog.LevelError).ErrorContext(ctx, "kioku stopped with an error", "err", err)
@@ -88,6 +95,7 @@ func serve(ctx context.Context, getenv func(string) string, logs io.Writer) erro
 	var ready func(context.Context) error
 	var tokens httpserver.Resolver
 	var mcpOpts []mcpserver.Option
+	var dashboard http.Handler
 	if cfg.DatabaseURL != "" {
 		db, err := postgres.Open(ctx, cfg.DatabaseURL)
 		if err != nil {
@@ -95,9 +103,18 @@ func serve(ctx context.Context, getenv func(string) string, logs io.Writer) erro
 		}
 		defer closeWithin(time.Second, db.Close, logger)
 		ready = db.Ping
-		mcpOpts = append(mcpOpts, mcpserver.WithLessons(app.NewLessons(db, clock.Real{}, srs.NewScheduler())))
+		lessons := app.NewLessons(db, clock.Real{}, srs.NewScheduler())
+		mcpOpts = append(mcpOpts, mcpserver.WithLessons(lessons))
 		if cfg.TokenPepper != "" {
-			tokens = (&auth.Service{DB: db, Pepper: cfg.TokenPepper, Clock: clock.Real{}}).ForLabel(auth.LabelConnector)
+			svc := &auth.Service{DB: db, Pepper: cfg.TokenPepper, Clock: clock.Real{}}
+			tokens = svc.ForLabel(auth.LabelConnector)
+			secret, err := sessionSecret(ctx, cfg, logger)
+			if err != nil {
+				return err
+			}
+			dashboard = web.New(web.Options{Lessons: lessons,
+				Tokens: svc.ForLabel(auth.LabelDashboard), Secret: secret, Secure: strings.HasPrefix(cfg.PublicBaseURL, "https://"),
+				Clock: clock.Real{}, Logger: logger})
 		}
 	}
 	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", ":"+strconv.Itoa(cfg.Port))
@@ -115,6 +132,7 @@ func serve(ctx context.Context, getenv func(string) string, logs io.Writer) erro
 		Logger:          logger,
 		Clock:           clock.Real{},
 		Ready:           ready,
+		Dashboard:       dashboard,
 	})
 	logger.InfoContext(ctx, "listening", "port", cfg.Port, "version", version, "env", cfg.Env, "allowed_hosts", cfg.AllowedHosts)
 	return httpserver.Serve(ctx, ln, handler, cfg.ShutdownTimeout, logger)
@@ -212,4 +230,18 @@ func manage(ctx context.Context, command string, args []string, getenv func(stri
 		_, err = fmt.Fprintf(out, "new dashboard token (shown once): %s\n", token)
 	}
 	return err
+}
+
+// sessionSecret is SESSION_SECRET, which production requires. Elsewhere a missing secret is
+// replaced by a random one, so dashboard sign-ins last until the server restarts.
+func sessionSecret(ctx context.Context, cfg config.Config, logger *slog.Logger) ([]byte, error) {
+	if cfg.SessionSecret != "" {
+		return []byte(cfg.SessionSecret), nil
+	}
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return nil, fmt.Errorf("session secret: %w", err)
+	}
+	logger.WarnContext(ctx, "SESSION_SECRET is not set; dashboard sign-ins end when the server restarts")
+	return b, nil
 }
