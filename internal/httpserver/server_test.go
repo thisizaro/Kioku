@@ -543,3 +543,46 @@ func TestReadyzPingsOneAtATimeAndCaches(t *testing.T) {
 		t.Errorf("stale result not refreshed: %d pings", pings)
 	}
 }
+
+// slow counts lookups and refuses every token.
+type slow struct {
+	mu    sync.Mutex
+	calls int
+}
+
+func (s *slow) Resolve(context.Context, string) (uuid.UUID, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.calls++
+	return uuid.UUID{}, auth.ErrUnauthorized
+}
+
+func TestTokenLookupsAreLimitedBeforeTheDatabase(t *testing.T) {
+	now := time.Date(2026, 12, 8, 18, 0, 0, 0, time.UTC)
+	res := &slow{}
+	h := New(Options{AllowedHosts: []string{"localhost"}, Tokens: res, LookupsPerSecond: 5,
+		MCP: mcpserver.New("t", clock.Real{}, slog.New(slog.DiscardHandler)), Logger: slog.New(slog.DiscardHandler), Clock: movable{&now}})
+	codes := map[int]int{}
+	for range 30 {
+		codes[request(h, "POST", "localhost", "/mcp/u/"+strings.Repeat("a", 43), toolCall).Code]++
+	}
+	if res.calls > 10 || codes[429] < 20 {
+		t.Errorf("%d lookups reached the store, codes %v", res.calls, codes)
+	}
+}
+
+func TestReadinessDoesNotCacheACancelledCheck(t *testing.T) {
+	now := time.Date(2026, 12, 8, 18, 0, 0, 0, time.UTC)
+	calls := 0
+	h := New(Options{AllowedHosts: []string{"localhost"}, Clock: movable{&now}, Logger: slog.New(slog.DiscardHandler),
+		MCP:   mcpserver.New("t", clock.Real{}, slog.New(slog.DiscardHandler)),
+		Ready: func(ctx context.Context) error { calls++; return ctx.Err() }})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	r := httptest.NewRequestWithContext(ctx, "GET", "/readyz", nil)
+	r.Host = "localhost"
+	h.ServeHTTP(httptest.NewRecorder(), r)
+	if w := request(h, "GET", "localhost", "/readyz", ""); w.Code != 200 || calls != 2 {
+		t.Errorf("a cancelled check was cached: %d after %d checks", w.Code, calls)
+	}
+}

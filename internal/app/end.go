@@ -50,8 +50,8 @@ func (l *Lessons) End(ctx context.Context, userID uuid.UUID, in EndInput) (Ended
 	if strings.TrimSpace(in.Summary) == "" {
 		return Ended{}, &domain.KiokuError{Field: "summary", Message: "is required: 2 to 4 sentences about the lesson"}
 	}
-	if in.Minutes != nil && (*in.Minutes < 1 || *in.Minutes > maxMinutes) {
-		return Ended{}, &domain.KiokuError{Field: "minutes", Message: fmt.Sprintf("must be 1 to %d", maxMinutes)}
+	if in.Minutes != nil && (*in.Minutes < 1 || *in.Minutes > MaxMinutes) {
+		return Ended{}, &domain.KiokuError{Field: "minutes", Message: fmt.Sprintf("must be 1 to %d", MaxMinutes)}
 	}
 	if in.Mode != "" {
 		if _, err := checkMode(in.Mode); err != nil {

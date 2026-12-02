@@ -134,9 +134,9 @@ func recordReviews(t *testing.T, e *wordsEnv) {
 		if err != nil || wc.Card.Reps != 1 || wc.Card.Lapses != 0 {
 			t.Errorf("card changed by a duplicate: %+v %v", wc.Card, err)
 		}
-		r, _ := tx.LastResult(ctx, wc.Card.ID)
-		if r != "recalled" {
-			t.Errorf("last result %q", r)
+		r, _ := tx.LastResults(ctx, []uuid.UUID{wc.Card.ID})
+		if r[wc.Card.ID] != "recalled" {
+			t.Errorf("last result %v", r)
 		}
 		return nil
 	})

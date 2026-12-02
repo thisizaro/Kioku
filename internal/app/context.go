@@ -14,7 +14,6 @@ import (
 )
 
 const (
-	maxReviewsCap   = 30
 	dueCandidates   = 200 // ARCHITECTURE 9.2: rank at most this many due cards
 	matureStability = 21
 )
@@ -100,8 +99,8 @@ type Bundle struct {
 // Start opens or resumes a lesson and returns its context bundle. maxReviews, 0 to 30,
 // overrides the profile's cap for the mode.
 func (l *Lessons) Start(ctx context.Context, userID uuid.UUID, mode string, maxReviews *int) (Bundle, error) {
-	if maxReviews != nil && (*maxReviews < 0 || *maxReviews > maxReviewsCap) {
-		return Bundle{}, &domain.KiokuError{Field: "max_reviews", Message: fmt.Sprintf("must be 0 to %d", maxReviewsCap)}
+	if maxReviews != nil && (*maxReviews < 0 || *maxReviews > MaxReviews) {
+		return Bundle{}, &domain.KiokuError{Field: "max_reviews", Message: fmt.Sprintf("must be 0 to %d", MaxReviews)}
 	}
 	started, err := l.Sessions.Start(ctx, userID, mode)
 	if err != nil {
@@ -170,11 +169,17 @@ func (l *Lessons) fill(ctx context.Context, tx store.Tx, userID uuid.UUID, ses s
 		return err
 	}
 	b.Reviews = DueReviews{DueTotal: total, Items: []ReviewItem{}}
-	for _, wc := range srs.Rank(due, func(wc store.WordCard) srs.Card { return toSRSCard(wc.Card) }, now, limit) {
-		last, err := tx.LastResult(ctx, wc.Card.ID)
-		if err != nil {
-			return err
-		}
+	ranked := srs.Rank(due, func(wc store.WordCard) srs.Card { return toSRSCard(wc.Card) }, now, limit)
+	ids := make([]uuid.UUID, len(ranked))
+	for i, wc := range ranked {
+		ids[i] = wc.Card.ID
+	}
+	results, err := tx.LastResults(ctx, ids)
+	if err != nil {
+		return err
+	}
+	for _, wc := range ranked {
+		last := results[wc.Card.ID]
 		b.Reviews.Items = append(b.Reviews.Items, ReviewItem{Word: wc.Word.SurfaceNorm, Reading: wc.Word.Reading,
 			Meaning: wc.Word.Meaning, ExampleJA: wc.Word.ExampleJA, Lapses: int(min(wc.Card.Lapses, 1<<20)), LastResult: last,
 			SuggestedMode: srs.SuggestedMode(toSRSCard(wc.Card))})

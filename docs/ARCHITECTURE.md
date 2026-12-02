@@ -1414,9 +1414,9 @@ type Config struct {
 	PublicBaseURL    string        // PUBLIC_BASE_URL, e.g. https://kioku-xxxx.us-central1.run.app
 	AllowedHosts     []string      // ALLOWED_HOSTS, comma-separated
 	DatabaseURL      string        // DATABASE_URL: Neon *pooled* URL (-pooler host), sslmode=require
-	DatabaseURLDirect string       // DATABASE_URL_DIRECT: Neon direct URL, for migrations only (optional)
+	DatabaseURLDirect string       // DATABASE_URL_DIRECT: Neon direct URL, for migrations only (optional). As built: read by config.MigrationURL, not a field (DEC-0032)
 	TokenPepper      string        // TOKEN_PEPPER: at least 32 chars
-	SessionSecret    string        // SESSION_SECRET: dashboard cookie signing, at least 32 chars
+	SessionSecret    string        // SESSION_SECRET: dashboard cookie signing, at least 32 chars. Arrives with the dashboard (M3)
 	DefaultTimezone  string        // DEFAULT_TIMEZONE, default Asia/Kolkata
 	LogLevel         slog.Level    // LOG_LEVEL: debug | info | warn | error
 	RateLimitPerMin  int           // RATE_LIMIT_PER_MIN, default 60

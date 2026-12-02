@@ -438,17 +438,40 @@ func (t *tx) CreateReviewLog(ctx context.Context, l store.ReviewLog) error {
 	return nil
 }
 
-func (t *tx) LastResult(ctx context.Context, cardID uuid.UUID) (string, error) {
+func (t *tx) LastResults(ctx context.Context, cardIDs []uuid.UUID) (map[uuid.UUID]string, error) {
 	if err := t.check(ctx); err != nil {
-		return "", err
+		return nil, err
 	}
-	var last store.ReviewLog
+	latest := map[uuid.UUID]store.ReviewLog{}
 	for _, l := range t.data.logs {
-		if l.CardID == cardID && !l.ReviewedAt.Before(last.ReviewedAt) {
-			last = l
+		if !slices.Contains(cardIDs, l.CardID) {
+			continue
+		}
+		if old, ok := latest[l.CardID]; !ok || !l.ReviewedAt.Before(old.ReviewedAt) {
+			latest[l.CardID] = l
 		}
 	}
-	return last.Result, nil
+	out := make(map[uuid.UUID]string, len(latest))
+	for id, l := range latest {
+		out[id] = l.Result
+	}
+	return out, nil
+}
+
+func (t *tx) LatestClosedSession(ctx context.Context, userID uuid.UUID) (store.Session, error) {
+	if err := t.check(ctx); err != nil {
+		return store.Session{}, err
+	}
+	var best store.Session
+	for _, x := range t.data.sessions {
+		if x.UserID == userID && x.Status == store.SessionClosed && (best.ID == uuid.Nil || x.EndedAt.After(best.EndedAt)) {
+			best = x
+		}
+	}
+	if best.ID == uuid.Nil {
+		return store.Session{}, store.ErrNotFound
+	}
+	return best, nil
 }
 
 func (t *tx) SearchWords(ctx context.Context, userID uuid.UUID, q store.WordQuery, limit int) ([]store.WordCard, int, error) {
@@ -588,12 +611,14 @@ func (t *tx) Stats(ctx context.Context, userID uuid.UUID, matureStability float6
 		}
 	}
 	for _, x := range t.data.sessions {
-		if x.UserID != userID || x.Status == store.SessionOpen || !t.meaningful(x) {
+		if x.UserID != userID || x.Status == store.SessionOpen {
 			continue
 		}
-		s.Sessions++
+		if t.meaningful(x) {
+			s.Sessions++
+		}
 		if !x.StartedAt.Before(since) {
-			s.MinutesSince += x.Minutes
+			s.MinutesSince += x.Minutes // every finished lesson, as in Postgres
 		}
 	}
 	return s, nil

@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/thisizaro/kioku/internal/domain"
 	"github.com/thisizaro/kioku/internal/srs"
 	"github.com/thisizaro/kioku/internal/store"
@@ -86,7 +88,7 @@ func probeDuplicateThenLater(t *testing.T, e *wordsEnv) {
 		if s.Card.Reps != 1 || s.Card.Lapses != 0 || f.Card.Reps != 1 {
 			t.Errorf("探す %+v 食べる %+v", s.Card, f.Card)
 		}
-		if r, _ := tx.LastResult(ctx, f.Card.ID); r != "failed" {
+		if r, _ := tx.LastResults(ctx, []uuid.UUID{f.Card.ID}); r[f.Card.ID] != "failed" {
 			t.Errorf("食べる last result %q", r)
 		}
 		return nil

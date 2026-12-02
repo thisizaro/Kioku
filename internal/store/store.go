@@ -98,7 +98,7 @@ type Stats struct {
 	Words        int
 	MatureWords  int // in review with stability of at least the given threshold
 	Sessions     int // closed or auto-closed
-	MinutesSince int // lesson minutes in sessions started since the given instant
+	MinutesSince int // minutes of every finished session started since the given instant
 }
 
 // Word is a learned word, keyed by (UserID, SurfaceNorm).
@@ -211,6 +211,8 @@ type Tx interface {
 	Session(ctx context.Context, userID, id uuid.UUID) (Session, error)
 	// LatestSession returns the user's most recent session with the status, by last activity.
 	LatestSession(ctx context.Context, userID uuid.UUID, status string) (Session, error)
+	// LatestClosedSession returns the user's closed session that ended last.
+	LatestClosedSession(ctx context.Context, userID uuid.UUID) (Session, error)
 	// TouchSession records activity in an open session.
 	TouchSession(ctx context.Context, id uuid.UUID, at time.Time) error
 	// SetSessionMode changes the mode of a session.
@@ -233,8 +235,9 @@ type Tx interface {
 	UpdateCard(ctx context.Context, c Card) error
 	// CreateReviewLog fails with ErrDuplicate if the card was already graded in the session.
 	CreateReviewLog(ctx context.Context, l ReviewLog) error
-	// LastResult is the result of the card's latest review, or "".
-	LastResult(ctx context.Context, cardID uuid.UUID) (string, error)
+	// LastResults returns each card's latest review result, in one query. Cards never
+	// reviewed are left out.
+	LastResults(ctx context.Context, cardIDs []uuid.UUID) (map[uuid.UUID]string, error)
 	// SearchWords returns at most limit matches, exact surface or reading matches first, then
 	// by surface in byte order, and how many words the user has in total.
 	SearchWords(ctx context.Context, userID uuid.UUID, q WordQuery, limit int) ([]WordCard, int, error)

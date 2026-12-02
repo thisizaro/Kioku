@@ -215,3 +215,10 @@ func (f faultyTx) SetSessionNotes(ctx context.Context, id uuid.UUID, n store.Ses
 func (f faultyTx) Savepoint(ctx context.Context, fn func(store.Tx) error) error {
 	return f.Tx.Savepoint(ctx, func(inner store.Tx) error { return fn(faultyTx{inner, f.fail}) })
 }
+
+func (f faultyTx) LatestClosedSession(ctx context.Context, id uuid.UUID) (store.Session, error) {
+	if f.fail == "LatestClosed" {
+		return store.Session{}, errInjected
+	}
+	return f.Tx.LatestClosedSession(ctx, id)
+}

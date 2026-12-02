@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"strings"
 	"time"
 
 	"github.com/google/jsonschema-go/jsonschema"
@@ -73,7 +72,7 @@ func addTool[In input, Out any](r *registry, t *mcp.Tool, h handler[In, Out]) {
 				return nil, zero, known
 			}
 			if rec, ok := ctx.Value(recordKey{}).(*callRecord); ok {
-				rec.failure = describe(err)
+				rec.failure = logging.Describe(err)
 			}
 			return nil, zero, errInternal
 		}
@@ -93,34 +92,6 @@ func asKiokuError(err error) *domain.KiokuError {
 		err = errors.Unwrap(err)
 	}
 	return nil
-}
-
-// describe names the types in an error chain, with the SQLSTATE of database errors. It
-// never uses Error(), whose text can quote the learner.
-func describe(err error) string {
-	var parts []string
-	var walk func(error)
-	walk = func(e error) {
-		if e == nil || len(parts) == 8 {
-			return
-		}
-		part := fmt.Sprintf("%T", e)
-		if s, ok := e.(interface{ SQLState() string }); ok { //nolint:errorlint // each link is inspected in turn, see DEC-0031
-			part += "[" + s.SQLState() + "]"
-		}
-		parts = append(parts, part[:min(len(part), 80)])
-		switch u := e.(type) { //nolint:errorlint // each link is inspected in turn, see DEC-0031
-		case interface{ Unwrap() error }:
-			walk(u.Unwrap())
-		case interface{ Unwrap() []error }:
-			for _, inner := range u.Unwrap() {
-				walk(inner)
-			}
-		}
-	}
-	walk(err)
-	out := strings.Join(parts, ": ")
-	return out[:min(len(out), 300)]
 }
 
 // allowUnknownFields lets a newer or over-eager client send extra fields: losing a whole
@@ -166,7 +137,7 @@ func logCalls(r *registry, c clock.Clock, l *slog.Logger) mcp.Middleware {
 				// arose after the handler returned, such as while encoding its output.
 				var wire *jsonrpc.Error
 				if err != nil && !errors.Is(err, errInternal) && (!errors.As(err, &wire) || wire.Code != jsonrpc.CodeInvalidParams) {
-					rec.failure = describe(err)
+					rec.failure = logging.Describe(err)
 					err = errInternal
 				}
 				name := "unknown"

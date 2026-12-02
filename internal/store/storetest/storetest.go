@@ -62,6 +62,7 @@ func Run(t *testing.T, open func(t *testing.T) store.DB) {
 		"session notes":                     sessionNotes,
 		"due cards":                         dueCards,
 		"stats":                             stats,
+		"latest closed by end time":         latestClosed,
 		"cancelled context":                 cancelledContext,
 	} {
 		t.Run(name, func(t *testing.T) { f(t, open(t)) })
@@ -761,8 +762,8 @@ func cardsAndReviews(t *testing.T, db store.DB) {
 		if _, err := tx.WordCard(ctx, other.ID, "探す"); !errors.Is(err, store.ErrNotFound) {
 			t.Errorf("another user's word: %v", err)
 		}
-		if r, err := tx.LastResult(ctx, card.ID); err != nil || r != "" {
-			t.Errorf("before any review: %q %v", r, err)
+		if r, err := tx.LastResults(ctx, []uuid.UUID{card.ID}); err != nil || len(r) != 0 {
+			t.Errorf("before any review: %v %v", r, err)
 		}
 		card.Due, card.Stability, card.ScheduledDays, card.Reps, card.State, card.LastReview = at.Add(72*time.Hour), 2.3, 3, 1, 2, at
 		if err := tx.UpdateCard(ctx, card); err != nil {
@@ -779,8 +780,8 @@ func cardsAndReviews(t *testing.T, db store.DB) {
 		if !errors.Is(err, store.ErrDuplicate) {
 			t.Errorf("second review in the session: %v", err)
 		}
-		if r, err := tx.LastResult(ctx, card.ID); err != nil || r != "recalled" {
-			t.Errorf("last result %q %v", r, err)
+		if r, err := tx.LastResults(ctx, []uuid.UUID{card.ID, uuid.New()}); err != nil || len(r) != 1 || r[card.ID] != "recalled" {
+			t.Errorf("last results %v %v", r, err)
 		}
 		return nil
 	})
@@ -1007,12 +1008,47 @@ func stats(t *testing.T, db store.DB) {
 		if err := tx.EndSession(ctx, recent.ID, store.SessionClosed, at.Add(2*time.Hour), 25); err != nil {
 			return err
 		}
-		return tx.EndSession(ctx, old.ID, store.SessionAutoClosed, at, 40)
+		if err := tx.EndSession(ctx, old.ID, store.SessionAutoClosed, at, 40); err != nil {
+			return err
+		}
+		short := NewSession(u.ID, at.Add(3*time.Hour), day) // abandoned: not a lesson, but its minutes count
+		if err := tx.CreateSession(ctx, short); err != nil {
+			return err
+		}
+		return tx.EndSession(ctx, short.ID, store.SessionAutoClosed, at.Add(3*time.Hour), 3)
 	})
 	inTx(t, db, func(ctx context.Context, tx store.Tx) error {
 		got, err := tx.Stats(ctx, u.ID, 21, at.Add(-7*24*time.Hour))
-		if want := (store.Stats{Words: 5, MatureWords: 2, Sessions: 2, MinutesSince: 25}); err != nil || got != want {
+		if want := (store.Stats{Words: 5, MatureWords: 2, Sessions: 2, MinutesSince: 28}); err != nil || got != want {
 			t.Errorf("got %+v %v, want %+v", got, err, want)
+		}
+		return nil
+	})
+}
+
+// The lesson that ended last, not the one active last, is the one a retry reaches.
+func latestClosed(t *testing.T, db store.DB) {
+	u := withUser(t, db)
+	early, late := NewSession(u.ID, at, day), NewSession(u.ID, at, day)
+	early.LastActivityAt, late.LastActivityAt = at.Add(2*time.Hour), at.Add(time.Hour)
+	inTx(t, db, func(ctx context.Context, tx store.Tx) error {
+		if _, err := tx.LatestClosedSession(ctx, u.ID); !errors.Is(err, store.ErrNotFound) {
+			t.Errorf("none yet: %v", err)
+		}
+		for _, x := range []store.Session{early, late} {
+			if err := tx.CreateSession(ctx, x); err != nil {
+				return err
+			}
+		}
+		if err := tx.EndSession(ctx, early.ID, store.SessionClosed, at.Add(2*time.Hour), 5); err != nil {
+			return err
+		}
+		return tx.EndSession(ctx, late.ID, store.SessionClosed, at.Add(3*time.Hour), 5)
+	})
+	inTx(t, db, func(ctx context.Context, tx store.Tx) error {
+		got, err := tx.LatestClosedSession(ctx, u.ID)
+		if err != nil || got.ID != late.ID {
+			t.Errorf("got %v %v, want the one that ended last", got.ID, err)
 		}
 		return nil
 	})

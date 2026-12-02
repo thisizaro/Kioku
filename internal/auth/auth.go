@@ -55,7 +55,7 @@ type Service struct {
 	DB      store.DB
 	Pepper  string
 	Clock   clock.Clock
-	Timeout time.Duration // for one lookup, default 3s
+	Timeout time.Duration // for one lookup, default 8s: room for Neon to wake, under the 25s tool deadline
 }
 
 // tokenShape is what Generate produces. Anything else is refused before the database.
@@ -67,7 +67,7 @@ func (s *Service) Resolve(ctx context.Context, token, label string) (uuid.UUID, 
 	if !tokenShape.MatchString(token) {
 		return uuid.UUID{}, ErrUnauthorized
 	}
-	ctx, cancel := context.WithTimeout(ctx, cmp.Or(s.Timeout, 3*time.Second))
+	ctx, cancel := context.WithTimeout(ctx, cmp.Or(s.Timeout, 8*time.Second))
 	defer cancel()
 	var user uuid.UUID
 	err := s.DB.InTx(ctx, func(ctx context.Context, tx store.Tx) error {

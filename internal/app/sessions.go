@@ -22,7 +22,12 @@ const (
 	idleLimit     = 3 * time.Hour    // an open session idle longer is closed automatically
 	retryWindow   = 10 * time.Minute // end_session without an id reaches a lesson closed this recently
 	maxAutoMinute = 120              // minutes are capped unless Claude gives them
-	maxMinutes    = 240              // the most Claude may report
+)
+
+// Limits shared with the MCP tools, which check them before calling the app.
+const (
+	MaxMinutes = 240 // the most minutes Claude may report for a lesson
+	MaxReviews = 30  // the most due words start_session may return
 )
 
 // Purpose says what a tool call needs a session for.
@@ -130,7 +135,7 @@ func (s *Sessions) Resolve(ctx context.Context, tx store.Tx, user store.User, id
 		return store.Session{}, err
 	}
 	if p == ForEnd {
-		closed, err := tx.LatestSession(ctx, user.ID, store.SessionClosed)
+		closed, err := tx.LatestClosedSession(ctx, user.ID)
 		if err == nil && now.Sub(closed.EndedAt) <= retryWindow {
 			return closed, nil
 		}
@@ -144,8 +149,8 @@ func (s *Sessions) Resolve(ctx context.Context, tx store.Tx, user store.User, id
 // End closes a lesson: the given session, or the one Resolve finds. A lesson already closed,
 // or closed automatically, keeps its end time and minutes unless minutes are given.
 func (s *Sessions) End(ctx context.Context, userID uuid.UUID, id string, minutes *int) (store.Session, error) {
-	if minutes != nil && (*minutes < 1 || *minutes > maxMinutes) {
-		return store.Session{}, &domain.KiokuError{Field: "minutes", Message: fmt.Sprintf("must be 1 to %d", maxMinutes)}
+	if minutes != nil && (*minutes < 1 || *minutes > MaxMinutes) {
+		return store.Session{}, &domain.KiokuError{Field: "minutes", Message: fmt.Sprintf("must be 1 to %d", MaxMinutes)}
 	}
 	var out store.Session
 	err := s.DB.InTx(ctx, func(ctx context.Context, tx store.Tx) error {

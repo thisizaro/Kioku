@@ -174,8 +174,8 @@ func checkMode(field, mode string, allowed ...string) error {
 
 // Validate implements input.
 func (in StartIn) Validate() error {
-	if in.MaxReviews != nil && (*in.MaxReviews < 0 || *in.MaxReviews > 30) {
-		return bad("max_reviews", "must be 0 to 30")
+	if in.MaxReviews != nil && (*in.MaxReviews < 0 || *in.MaxReviews > app.MaxReviews) {
+		return bad("max_reviews", fmt.Sprintf("must be 0 to %d", app.MaxReviews))
 	}
 	return checkMode("mode", in.Mode, "text", "voice")
 }
@@ -196,8 +196,8 @@ func (in SearchIn) Validate() error {
 
 // Validate implements input.
 func (in EndIn) Validate() error {
-	if in.Minutes != nil && (*in.Minutes < 1 || *in.Minutes > 240) {
-		return bad("minutes", "must be 1 to 240")
+	if in.Minutes != nil && (*in.Minutes < 1 || *in.Minutes > app.MaxMinutes) {
+		return bad("minutes", fmt.Sprintf("must be 1 to %d", app.MaxMinutes))
 	}
 	if s := in.LongestJapaneseStretchMin; s != nil && (*s < 0 || *s > 240) {
 		return bad("longest_japanese_stretch_min", "must be 0 to 240")

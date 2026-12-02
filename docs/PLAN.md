@@ -6,11 +6,11 @@ Live checklist. Agents update the Status block and tick tasks as they finish the
 
 | | |
 |---|---|
-| Current milestone | M1 Core memory |
-| Current task | M1 close: milestone reviews, README, pull request description |
-| Current branch | `m1-core-memory` |
-| Last green `make check` | 2026-12-02 05:32 IST, with `make test-integration`, on the tree of the next commit |
-| Last updated | 2026-12-02 05:32 IST, T1.2 done |
+| Current milestone | M2 Learner model |
+| Current task | M2 plan (M1 closed; its structural follow-ups first, DEC-0040) |
+| Current branch | `m2-learner-model` (from `m1-core-memory`) |
+| Last green `make check` | 2026-12-02 14:59 IST, with `make test-integration` and `make cover`, on the M1 close commit |
+| Last updated | 2026-12-02 14:59 IST, M1 closed |
 
 ## Needs the maintainer
 
@@ -54,7 +54,7 @@ Steps only the maintainer can do, and questions an agent parked instead of decid
      go run ./cmd/kioku user create --name "Aranya" --tz Asia/Kolkata
    ```
 
-   Then in Claude: replace the spike connector with the printed URL, set every Kioku tool to Always allow, and run acceptance scripts A1 to A4 and A6 (ARCHITECTURE 16.5). Record each under "Acceptance runs". Verify first that `https://<host>/readyz` answers `{"ok":true}` (or the renamed path, see DEC-0025).
+   Then in Claude: replace the spike connector with the printed URL, set every Kioku tool to Always allow, and run acceptance scripts A1 to A4 and A6 (ARCHITECTURE 16.5); A1 and A3 also check AC-1.4. Then use it daily for a week before M2's acceptance. Record each under "Acceptance runs". Verify first that `https://<host>/readyz` answers `{"ok":true}` (or the renamed path, see DEC-0025).
 8. **[M1] Decide the open questions in DEC-0036 and DEC-0038**: whether practice just after midnight should count for the new day, and whether the lesson-start text budget suits you.
 
 ## Overnight report
@@ -139,6 +139,14 @@ Carried over from the M0 reviews:
 - [ ] T1.11 [human] Deploy and acceptance (A1 to A4, A6), then a week of daily use
 
 Pull request description:
+
+> **M1: core memory**
+>
+> Claude gets a long-term memory for Japanese lessons through five tools: start_session (profile, streak, last lesson and words due today, most at risk first), add_words, record_reviews (FSRS, in the learner's own days), search_words (kanji, kana, romaji or English) and end_session (the whole lesson in one transaction; retries never save twice). Per-user tokens are stored as HMAC hashes and only the connector token opens the tools; tool calls are rate limited and logs never hold learner text or tokens.
+>
+> Decisions to review: DEC-0026 to DEC-0040, all proposed. Open questions for you: DEC-0025 (health path on Cloud Run), DEC-0036 (practice after midnight), DEC-0038 (text budget).
+>
+> Test: `docker compose -f compose.local.yaml up -d --wait`, then `make check`, `make test-integration`, `make cover`. Deploy and try it in Claude: Needs the maintainer item 7.
 
 ## M2 Learner model (branch `m2-learner-model` from `m1-core-memory`)
 

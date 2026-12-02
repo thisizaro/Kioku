@@ -2,6 +2,7 @@
 package logging
 
 import (
+	"fmt"
 	"io"
 	"log/slog"
 	"regexp"
@@ -58,4 +59,32 @@ func New(w io.Writer, level slog.Level) *slog.Logger {
 			return a
 		},
 	}))
+}
+
+// Describe names the types in an error chain, with the SQLSTATE of database errors. It
+// never uses Error(), whose text can quote the learner.
+func Describe(err error) string {
+	var parts []string
+	var walk func(error)
+	walk = func(e error) {
+		if e == nil || len(parts) == 8 {
+			return
+		}
+		part := fmt.Sprintf("%T", e)
+		if s, ok := e.(interface{ SQLState() string }); ok { //nolint:errorlint // each link is inspected in turn, see DEC-0031
+			part += "[" + s.SQLState() + "]"
+		}
+		parts = append(parts, part[:min(len(part), 80)])
+		switch u := e.(type) { //nolint:errorlint // each link is inspected in turn, see DEC-0031
+		case interface{ Unwrap() error }:
+			walk(u.Unwrap())
+		case interface{ Unwrap() []error }:
+			for _, inner := range u.Unwrap() {
+				walk(inner)
+			}
+		}
+	}
+	walk(err)
+	out := strings.Join(parts, ": ")
+	return out[:min(len(out), 300)]
 }

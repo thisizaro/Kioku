@@ -39,9 +39,12 @@ type Options struct {
 	// Tokens resolves access tokens; nil refuses every MCP request.
 	Tokens          Resolver
 	RateLimitPerMin int // tool calls per learner per minute, default 60
-	MCP             *mcp.Server
-	Logger          *slog.Logger
-	Clock           clock.Clock
+	// LookupsPerSecond caps failed token lookups across all clients, default 10, so random
+	// tokens cannot take the database connections real calls need or keep Neon awake.
+	LookupsPerSecond int
+	MCP              *mcp.Server
+	Logger           *slog.Logger
+	Clock            clock.Clock
 	// Ready checks what the server depends on; nil means it is not ready.
 	Ready        func(context.Context) error
 	ReadyTimeout time.Duration // default 2s
@@ -66,18 +69,28 @@ func New(o Options) http.Handler {
 		writeJSON(w, http.StatusOK, `{"ok":true}`)
 	})
 	limits := newLimits(cmp.Or(o.RateLimitPerMin, 60), o.Clock)
+	perSecond := cmp.Or(o.LookupsPerSecond, 10)
+	lookups := rate.NewLimiter(rate.Limit(perSecond), 2*perSecond)
 	serveMCP := func(w http.ResponseWriter, r *http.Request, token string) {
 		if o.Tokens == nil {
 			writeJSON(w, http.StatusUnauthorized, `{"error":"unauthorized"}`)
 			return
 		}
+		// Only failed lookups spend the shared budget, so a flood of wrong tokens is stopped
+		// before the database while a learner with a valid token is unaffected until then.
+		if lookups.TokensAt(o.Clock.Now()) < 1 {
+			w.Header().Set("Retry-After", "1")
+			writeJSON(w, http.StatusTooManyRequests, `{"error":"too many requests, wait a second"}`)
+			return
+		}
 		user, err := o.Tokens.Resolve(r.Context(), token)
 		if errors.Is(err, auth.ErrUnauthorized) {
+			lookups.AllowN(o.Clock.Now(), 1)
 			writeJSON(w, http.StatusUnauthorized, `{"error":"unauthorized"}`)
 			return
 		}
 		if err != nil {
-			o.Logger.ErrorContext(r.Context(), "token lookup failed", "err", describe(err))
+			o.Logger.ErrorContext(r.Context(), "token lookup failed", "err", logging.Describe(err))
 			writeJSON(w, http.StatusServiceUnavailable, `{"error":"try again"}`)
 			return
 		}
@@ -137,9 +150,12 @@ func (rd *readiness) ok(ctx context.Context) bool {
 	}
 	ctx, cancel := context.WithTimeout(ctx, rd.timeout)
 	defer cancel()
-	rd.healthy = rd.check(ctx) == nil // the error can name hosts and users: not logged
-	rd.at = rd.clock.Now()
-	return rd.healthy
+	healthy := rd.check(ctx) == nil // the error can name hosts and users: not logged
+	if ctx.Err() != nil && !healthy {
+		return false // the caller gave up, or the check timed out: do not keep the answer
+	}
+	rd.healthy, rd.at = healthy, rd.clock.Now()
+	return healthy
 }
 
 // Resolver finds the learner an access token belongs to.
@@ -197,15 +213,6 @@ func (l *limits) allow(user uuid.UUID) bool {
 		l.users[user] = lim
 	}
 	return lim.AllowN(l.clock.Now(), 1)
-}
-
-// describe names the error types only; the text of a database error can quote input.
-func describe(err error) string {
-	var parts []string
-	for e := err; e != nil && len(parts) < 8; e = errors.Unwrap(e) {
-		parts = append(parts, fmt.Sprintf("%T", e))
-	}
-	return strings.Join(parts, ": ")
 }
 
 func writeJSON(w http.ResponseWriter, status int, body string) {

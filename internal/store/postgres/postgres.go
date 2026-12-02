@@ -429,13 +429,33 @@ func (t tx) CreateReviewLog(ctx context.Context, l store.ReviewLog) error {
 	return wrap("record review", err)
 }
 
-func (t tx) LastResult(ctx context.Context, cardID uuid.UUID) (string, error) {
-	var r string
-	err := t.QueryRow(ctx, `SELECT result FROM review_logs WHERE card_id = $1 ORDER BY reviewed_at DESC LIMIT 1`, cardID).Scan(&r)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return "", nil
+func (t tx) LastResults(ctx context.Context, cardIDs []uuid.UUID) (map[uuid.UUID]string, error) {
+	ids := make([]string, len(cardIDs))
+	for i, id := range cardIDs {
+		ids[i] = id.String() // text in exec mode, cast in SQL
 	}
-	return r, wrap("last result", err)
+	rows, err := t.Query(ctx, `SELECT DISTINCT ON (card_id) card_id, result FROM review_logs
+		WHERE card_id = ANY($1::uuid[]) ORDER BY card_id, reviewed_at DESC`, ids)
+	if err != nil {
+		return nil, wrap("last results", err)
+	}
+	out := map[uuid.UUID]string{}
+	defer rows.Close()
+	for rows.Next() {
+		var id uuid.UUID
+		var r string
+		if err := rows.Scan(&id, &r); err != nil {
+			return nil, wrap("last results", err)
+		}
+		out[id] = r
+	}
+	return out, wrap("last results", rows.Err())
+}
+
+func (t tx) LatestClosedSession(ctx context.Context, userID uuid.UUID) (store.Session, error) {
+	s, err := scanSession(t.QueryRow(ctx, `SELECT `+sessionColumns+` FROM sessions
+		WHERE user_id = $1 AND status = 'closed' ORDER BY ended_at DESC LIMIT 1`, userID))
+	return s, wrap("latest closed session", err)
 }
 
 func (t tx) SearchWords(ctx context.Context, userID uuid.UUID, q store.WordQuery, limit int) ([]store.WordCard, int, error) {
