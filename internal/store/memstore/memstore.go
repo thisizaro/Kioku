@@ -516,8 +516,21 @@ func (t *tx) SetSessionNotes(ctx context.Context, id uuid.UUID, n store.SessionN
 		return t.fail(store.ErrInvalidText)
 	}
 	if _, ok := t.data.sessions[id]; ok {
-		n.GoodSentences = slices.Clone(n.GoodSentences)
-		t.data.notes[id] = n
+		old, had := t.data.notes[id]
+		if !had {
+			old = store.SessionNotes{GoodSentences: []string{}, EnglishSwitches: -1}
+		}
+		old.Summary, old.NextPlan = cmp.Or(n.Summary, old.Summary), cmp.Or(n.NextPlan, old.NextPlan)
+		if len(n.GoodSentences) > 0 {
+			old.GoodSentences = slices.Clone(n.GoodSentences)
+		}
+		if n.LongestJPStretchMin > 0 {
+			old.LongestJPStretchMin = n.LongestJPStretchMin
+		}
+		if n.EnglishSwitches >= 0 {
+			old.EnglishSwitches = n.EnglishSwitches
+		}
+		t.data.notes[id] = old
 	}
 	return nil
 }

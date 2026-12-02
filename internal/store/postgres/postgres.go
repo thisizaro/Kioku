@@ -535,8 +535,10 @@ func (t tx) SetSessionNotes(ctx context.Context, id uuid.UUID, n store.SessionNo
 	if n.EnglishSwitches >= 0 {
 		switches = &n.EnglishSwitches
 	}
-	_, err = t.Exec(ctx, `UPDATE sessions SET summary = $2, next_plan = $3, good_sentences = $4::jsonb,
-		longest_jp_stretch_min = $5, english_switches = $6 WHERE id = $1`,
+	_, err = t.Exec(ctx, `UPDATE sessions SET summary = coalesce($2, summary), next_plan = coalesce($3, next_plan),
+		good_sentences = CASE WHEN $4::jsonb = '[]'::jsonb THEN good_sentences ELSE $4::jsonb END,
+		longest_jp_stretch_min = coalesce($5, longest_jp_stretch_min), english_switches = coalesce($6, english_switches)
+		WHERE id = $1`,
 		id, nullStr(n.Summary), nullStr(n.NextPlan), string(good), stretch, switches)
 	return wrap("session notes", err)
 }

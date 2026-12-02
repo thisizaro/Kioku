@@ -1,0 +1,646 @@
+package mcpserver
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/thisizaro/kioku/internal/app"
+	"github.com/thisizaro/kioku/internal/auth"
+	"github.com/thisizaro/kioku/internal/domain"
+)
+
+// ---- inputs (ARCHITECTURE 8.2); limits are runes, because Japanese text is multi-byte ----
+
+// SessionRef names the lesson a call belongs to.
+type SessionRef struct {
+	SessionID string `json:"session_id,omitempty" jsonschema:"the session_id returned by start_session"`
+}
+
+// WordIn is a word Claude taught.
+type WordIn struct {
+	Word         string   `json:"word" jsonschema:"the word as written, e.g. 探す or コーヒー (1 to 40 chars)"`
+	Reading      string   `json:"reading" jsonschema:"kana reading, e.g. さがす (1 to 60 chars)"`
+	Meaning      string   `json:"meaning" jsonschema:"short English meaning (1 to 120 chars)"`
+	ExampleJA    string   `json:"example_ja,omitempty" jsonschema:"one natural example sentence from the lesson (up to 200 chars)"`
+	ExampleEN    string   `json:"example_en,omitempty" jsonschema:"its English translation (up to 200 chars)"`
+	PartOfSpeech string   `json:"part_of_speech,omitempty" jsonschema:"noun, verb, i_adj, na_adj, adverb, expression, particle, counter or other"`
+	Tags         []string `json:"tags,omitempty" jsonschema:"up to 5 short tags"`
+}
+
+// ReviewIn is one graded review.
+type ReviewIn struct {
+	Word   string `json:"word" jsonschema:"the word as written"`
+	Result string `json:"result" jsonschema:"recalled = produced it with no help; recalled_with_hint = got it after a hint; failed = could not produce it"`
+	Mode   string `json:"mode,omitempty" jsonschema:"production (default) = you asked how to say it; woven = learner used it unprompted in conversation; recognition_voice = asked the meaning, voice mode only"`
+	Note   string `json:"note,omitempty" jsonschema:"optional, up to 200 chars"`
+}
+
+// StartIn is start_session's input.
+type StartIn struct {
+	Mode       string `json:"mode,omitempty" jsonschema:"text (default) or voice"`
+	MaxReviews *int   `json:"max_reviews,omitempty" jsonschema:"override the number of due words returned, 0 to 30; defaults to the profile cap for the mode"`
+}
+
+// AddWordsIn is add_words' input.
+type AddWordsIn struct {
+	SessionRef
+	Words []WordIn `json:"words" jsonschema:"1 to 30 words"`
+}
+
+// RecordIn is record_reviews' input.
+type RecordIn struct {
+	SessionRef
+	Reviews []ReviewIn `json:"reviews" jsonschema:"1 to 30 reviews"`
+}
+
+// SearchIn is search_words' input.
+type SearchIn struct {
+	Query string `json:"query" jsonschema:"Japanese (kanji or kana), romaji, or English (1 to 60 chars)"`
+	Limit int    `json:"limit,omitempty" jsonschema:"max results, 1 to 20, default 8"`
+}
+
+// EndIn is end_session's input.
+type EndIn struct {
+	SessionRef
+	Summary                   string     `json:"summary" jsonschema:"2 to 4 sentences: what you did and how it went (up to 600 chars)"`
+	Minutes                   *int       `json:"minutes,omitempty" jsonschema:"1 to 240; omit to use wall-clock time"`
+	Mode                      string     `json:"mode,omitempty" jsonschema:"text, voice or mixed"`
+	NewWords                  []WordIn   `json:"new_words,omitempty" jsonschema:"words taught in this lesson, up to 30"`
+	Reviews                   []ReviewIn `json:"reviews,omitempty" jsonschema:"graded reviews, up to 30"`
+	NextPlan                  string     `json:"next_plan,omitempty" jsonschema:"what to do next lesson (up to 300 chars)"`
+	GoodSentences             []string   `json:"good_sentences,omitempty" jsonschema:"up to 5 sentences the learner said well, verbatim"`
+	LongestJapaneseStretchMin *float64   `json:"longest_japanese_stretch_min,omitempty" jsonschema:"longest stretch the learner stayed in Japanese, minutes, your estimate"`
+	EnglishSwitches           *int       `json:"english_switches,omitempty" jsonschema:"how many times the learner switched to English"`
+}
+
+func bad(field, msg string) error { return &domain.KiokuError{Field: field, Message: msg} }
+
+// runes checks that s has between lo and hi characters.
+func runes(field, s string, lo, hi int) error {
+	if strings.ContainsRune(s, 0) {
+		return bad(field, "contains a NUL character")
+	}
+	if n := utf8.RuneCountInString(strings.TrimSpace(s)); n < lo || n > hi {
+		if lo == 0 {
+			return bad(field, fmt.Sprintf("must be at most %d characters", hi))
+		}
+		return bad(field, fmt.Sprintf("must be %d to %d characters", lo, hi))
+	}
+	return nil
+}
+
+func count(field string, n, lo, hi int) error {
+	if n < lo || n > hi {
+		return bad(field, fmt.Sprintf("must have %d to %d items", lo, hi))
+	}
+	return nil
+}
+
+func firstErr(errs ...error) error {
+	for _, e := range errs {
+		if e != nil {
+			return e
+		}
+	}
+	return nil
+}
+
+var partsOfSpeech = []string{"", "noun", "verb", "i_adj", "na_adj", "adverb", "expression", "particle", "counter", "other"}
+
+func (w WordIn) check(at string) error {
+	if !slices.Contains(partsOfSpeech, w.PartOfSpeech) {
+		return bad(at+".part_of_speech", "must be noun, verb, i_adj, na_adj, adverb, expression, particle, counter or other")
+	}
+	if err := count(at+".tags", len(w.Tags), 0, 5); err != nil {
+		return err
+	}
+	for i, tag := range w.Tags {
+		if err := runes(fmt.Sprintf("%s.tags[%d]", at, i), tag, 1, 30); err != nil {
+			return err
+		}
+	}
+	return firstErr(runes(at+".word", w.Word, 1, 40), runes(at+".reading", w.Reading, 1, 60),
+		runes(at+".meaning", w.Meaning, 1, 120), runes(at+".example_ja", w.ExampleJA, 0, 200),
+		runes(at+".example_en", w.ExampleEN, 0, 200))
+}
+
+func (r ReviewIn) check(at string) error {
+	if !slices.Contains([]string{"recalled", "recalled_with_hint", "failed"}, r.Result) {
+		return bad(at+".result", "must be recalled, recalled_with_hint or failed")
+	}
+	if !slices.Contains([]string{"", "production", "woven", "recognition_voice"}, r.Mode) {
+		return bad(at+".mode", "must be production, woven or recognition_voice")
+	}
+	return firstErr(runes(at+".word", r.Word, 1, 40), runes(at+".note", r.Note, 0, 200))
+}
+
+func checkWords(field string, words []WordIn, lo int) error {
+	if err := count(field, len(words), lo, 30); err != nil {
+		return err
+	}
+	for i, w := range words {
+		if err := w.check(fmt.Sprintf("%s[%d]", field, i)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func checkReviews(field string, reviews []ReviewIn, lo int) error {
+	if err := count(field, len(reviews), lo, 30); err != nil {
+		return err
+	}
+	for i, r := range reviews {
+		if err := r.check(fmt.Sprintf("%s[%d]", field, i)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func checkMode(field, mode string, allowed ...string) error {
+	if mode != "" && !slices.Contains(allowed, mode) {
+		n := len(allowed)
+		return bad(field, "must be "+strings.Join(allowed[:n-1], ", ")+" or "+allowed[n-1])
+	}
+	return nil
+}
+
+// Validate implements input.
+func (in StartIn) Validate() error {
+	if in.MaxReviews != nil && (*in.MaxReviews < 0 || *in.MaxReviews > 30) {
+		return bad("max_reviews", "must be 0 to 30")
+	}
+	return checkMode("mode", in.Mode, "text", "voice")
+}
+
+// Validate implements input.
+func (in AddWordsIn) Validate() error { return checkWords("words", in.Words, 1) }
+
+// Validate implements input.
+func (in RecordIn) Validate() error { return checkReviews("reviews", in.Reviews, 1) }
+
+// Validate implements input.
+func (in SearchIn) Validate() error {
+	if in.Limit < 0 || in.Limit > 20 {
+		return bad("limit", "must be 1 to 20")
+	}
+	return runes("query", in.Query, 1, 60)
+}
+
+// Validate implements input.
+func (in EndIn) Validate() error {
+	if in.Minutes != nil && (*in.Minutes < 1 || *in.Minutes > 240) {
+		return bad("minutes", "must be 1 to 240")
+	}
+	if s := in.LongestJapaneseStretchMin; s != nil && (*s < 0 || *s > 240) {
+		return bad("longest_japanese_stretch_min", "must be 0 to 240")
+	}
+	if s := in.EnglishSwitches; s != nil && (*s < 0 || *s > 1000) {
+		return bad("english_switches", "must be 0 to 1000")
+	}
+	if err := count("good_sentences", len(in.GoodSentences), 0, 5); err != nil {
+		return err
+	}
+	for i, s := range in.GoodSentences {
+		if err := runes(fmt.Sprintf("good_sentences[%d]", i), s, 1, 200); err != nil {
+			return err
+		}
+	}
+	return firstErr(runes("summary", in.Summary, 1, 600), runes("next_plan", in.NextPlan, 0, 300),
+		checkMode("mode", in.Mode, "text", "voice", "mixed"),
+		checkWords("new_words", in.NewWords, 0), checkReviews("reviews", in.Reviews, 0))
+}
+
+// ---- outputs (ARCHITECTURE 8.3 to 8.7); dates are learner-local YYYY-MM-DD ----
+
+// TodayOut is the learner's local day and time.
+type TodayOut struct {
+	LocalDate string `json:"local_date"`
+	Weekday   string `json:"weekday"`
+	LocalTime string `json:"local_time"`
+	Timezone  string `json:"timezone"`
+}
+
+// LearnerOut describes the learner.
+type LearnerOut struct {
+	Name                string   `json:"name"`
+	Level               string   `json:"level,omitempty"`
+	Goal                string   `json:"goal,omitempty"`
+	GoalDeadline        string   `json:"goal_deadline,omitempty"`
+	DaysLeft            *int     `json:"days_left,omitempty"`
+	Romaji              bool     `json:"romaji"`
+	NativeLanguage      string   `json:"native_language"`
+	Interests           []string `json:"interests"`
+	TeachingNotes       string   `json:"teaching_notes"`
+	TranscriptionQuirks []string `json:"transcription_quirks"`
+}
+
+// StreakOut is the practice streak.
+type StreakOut struct {
+	Current        int  `json:"current"`
+	Longest        int  `json:"longest"`
+	PracticedToday bool `json:"practiced_today"`
+}
+
+// LastSessionOut is the previous lesson.
+type LastSessionOut struct {
+	Date                string   `json:"date"`
+	DaysAgo             int      `json:"days_ago"`
+	Summary             string   `json:"summary"`
+	NextPlan            string   `json:"next_plan"`
+	GoodSentences       []string `json:"good_sentences"`
+	LongestJPStretchMin *float64 `json:"longest_jp_stretch_min,omitempty"`
+	EnglishSwitches     *int     `json:"english_switches,omitempty"`
+}
+
+// ReviewItemOut is a due word.
+type ReviewItemOut struct {
+	Word          string `json:"word"`
+	Reading       string `json:"reading"`
+	Meaning       string `json:"meaning"`
+	ExampleJA     string `json:"example_ja,omitempty"`
+	Lapses        int    `json:"lapses"`
+	LastResult    string `json:"last_result,omitempty"`
+	SuggestedMode string `json:"suggested_mode"`
+}
+
+// ReviewsOut are the due words.
+type ReviewsOut struct {
+	DueTotal int             `json:"due_total"`
+	Items    []ReviewItemOut `json:"items"`
+}
+
+// StatsOut are the learner's totals.
+type StatsOut struct {
+	WordsTotal    int `json:"words_total"`
+	WordsMature   int `json:"words_mature"`
+	SessionsTotal int `json:"sessions_total"`
+	MinutesLast7d int `json:"minutes_last_7d"`
+}
+
+// StartOut is start_session's output. Course and mistakes arrive in M2 and M3.
+type StartOut struct {
+	SessionID        string          `json:"session_id"`
+	Resumed          bool            `json:"resumed"`
+	OnboardingNeeded bool            `json:"onboarding_needed"`
+	Today            TodayOut        `json:"today"`
+	Learner          LearnerOut      `json:"learner"`
+	Streak           StreakOut       `json:"streak"`
+	LastSession      *LastSessionOut `json:"last_session"`
+	Reviews          ReviewsOut      `json:"reviews"`
+	Stats            StatsOut        `json:"stats"`
+}
+
+// AddedOut is a new word.
+type AddedOut struct {
+	Word        string `json:"word"`
+	FirstReview string `json:"first_review"`
+}
+
+// KnownOut is a word already saved.
+type KnownOut struct {
+	Word       string `json:"word"`
+	FirstSeen  string `json:"first_seen"`
+	Encounters int    `json:"encounters"`
+}
+
+// AddWordsOut is add_words' output.
+type AddWordsOut struct {
+	SessionID    string     `json:"session_id"`
+	Added        []AddedOut `json:"added"`
+	AlreadyKnown []KnownOut `json:"already_known"`
+}
+
+// RecordedOut is a review that changed the schedule.
+type RecordedOut struct {
+	Word         string `json:"word"`
+	Result       string `json:"result"`
+	NextReview   string `json:"next_review"`
+	IntervalDays int    `json:"interval_days"`
+}
+
+// RecordOut is record_reviews' output.
+type RecordOut struct {
+	SessionID  string        `json:"session_id"`
+	Recorded   []RecordedOut `json:"recorded"`
+	Duplicates []string      `json:"duplicates"`
+	Unknown    []string      `json:"unknown"`
+}
+
+// FoundOut is a search result.
+type FoundOut struct {
+	Word       string `json:"word"`
+	Reading    string `json:"reading"`
+	Meaning    string `json:"meaning"`
+	FirstSeen  string `json:"first_seen"`
+	State      string `json:"state"`
+	NextReview string `json:"next_review"`
+	Lapses     int    `json:"lapses"`
+}
+
+// SearchOut is search_words' output.
+type SearchOut struct {
+	TotalWords int        `json:"total_words"`
+	Results    []FoundOut `json:"results"`
+}
+
+// SavedOut counts what end_session stored.
+type SavedOut struct {
+	WordsAdded int `json:"words_added"`
+	WordsKnown int `json:"words_known"`
+	Reviews    int `json:"reviews"`
+	Duplicates int `json:"duplicates"`
+}
+
+// EndSessionOut describes the closed lesson.
+type EndSessionOut struct {
+	Minutes   int    `json:"minutes"`
+	LocalDate string `json:"local_date"`
+}
+
+// EndOut is end_session's output.
+type EndOut struct {
+	SessionID   string        `json:"session_id"`
+	Saved       SavedOut      `json:"saved"`
+	Unknown     []string      `json:"unknown"`
+	Session     EndSessionOut `json:"session"`
+	Streak      StreakOut     `json:"streak"`
+	DueTomorrow int           `json:"due_tomorrow"`
+}
+
+// ---- registration ----
+
+func user(ctx context.Context) (uuid.UUID, error) {
+	id, ok := auth.UserID(ctx)
+	if !ok {
+		return uuid.UUID{}, bad("", "not signed in")
+	}
+	return id, nil
+}
+
+func nonDestructive() *bool { f := false; return &f }
+
+func toWords(in []WordIn) []app.WordInput {
+	out := make([]app.WordInput, 0, len(in))
+	for _, w := range in {
+		out = append(out, app.WordInput{Word: trim(w.Word), Reading: trim(w.Reading), Meaning: trim(w.Meaning),
+			ExampleJA: trim(w.ExampleJA), ExampleEN: trim(w.ExampleEN), PartOfSpeech: w.PartOfSpeech, Tags: trimAll(w.Tags)})
+	}
+	return out
+}
+
+func toReviews(in []ReviewIn) []app.ReviewInput {
+	out := make([]app.ReviewInput, 0, len(in))
+	for _, r := range in {
+		out = append(out, app.ReviewInput{Word: trim(r.Word), Result: r.Result, Mode: r.Mode, Note: trim(r.Note)})
+	}
+	return out
+}
+
+// trim removes surrounding spaces, so the stored text is the text the limits measured.
+func trim(s string) string { return strings.TrimSpace(s) }
+
+func trimAll(s []string) []string {
+	out := make([]string, 0, len(s))
+	for _, x := range s {
+		out = append(out, trim(x))
+	}
+	return out
+}
+
+func orEmpty[T any](s []T) []T {
+	if s == nil {
+		return []T{}
+	}
+	return s
+}
+
+func addLessonTools(reg *registry, l *app.Lessons) {
+	addTool(reg, &mcp.Tool{
+		Name:  "start_session",
+		Title: "Start or resume a Japanese lesson",
+		Description: "Call this FIRST at the start of any Japanese practice conversation, before your first teaching reply. " +
+			"It opens (or resumes) today's lesson and returns everything you need: the learner profile and teaching notes, " +
+			"streak, last lesson's plan and words due for review. Pass mode \"voice\" when in voice mode.",
+		Annotations: &mcp.ToolAnnotations{IdempotentHint: true, DestructiveHint: nonDestructive(), OpenWorldHint: nonDestructive()},
+	}, func(ctx context.Context, in StartIn) (string, StartOut, error) {
+		id, err := user(ctx)
+		if err != nil {
+			return "", StartOut{}, err
+		}
+		b, err := l.Start(ctx, id, in.Mode, in.MaxReviews)
+		if err != nil {
+			return "", StartOut{}, err
+		}
+		setSession(ctx, b.SessionID)
+		return StartText(b), startOut(b), nil
+	})
+	addTool(reg, &mcp.Tool{
+		Name:  "add_words",
+		Title: "Save words taught",
+		Description: "Save words you just taught so they get scheduled for review. Safe to call again with the same words: " +
+			"a word already saved keeps its meaning, reading and schedule, and only gains a missing example. " +
+			"Call after introducing new words, or include them in end_session instead.",
+		Annotations: &mcp.ToolAnnotations{IdempotentHint: true, DestructiveHint: nonDestructive(), OpenWorldHint: nonDestructive()},
+	}, func(ctx context.Context, in AddWordsIn) (string, AddWordsOut, error) {
+		id, err := user(ctx)
+		if err != nil {
+			return "", AddWordsOut{}, err
+		}
+		a, err := l.Words.Add(ctx, id, in.SessionID, toWords(in.Words))
+		if err != nil {
+			return "", AddWordsOut{}, err
+		}
+		setSession(ctx, a.SessionID)
+		out := AddWordsOut{SessionID: a.SessionID.String(), Added: []AddedOut{}, AlreadyKnown: []KnownOut{}}
+		for _, w := range a.New {
+			out.Added = append(out.Added, AddedOut{Word: w.Word, FirstReview: w.FirstReview.String()})
+		}
+		for _, w := range a.Known {
+			out.AlreadyKnown = append(out.AlreadyKnown, KnownOut{Word: w.Word, FirstSeen: w.FirstSeen.String(), Encounters: w.Encounters})
+		}
+		return addText(out), out, nil
+	})
+	addTool(reg, &mcp.Tool{
+		Name:  "record_reviews",
+		Title: "Record review results",
+		Description: "Report how the learner did on review words. Grade honestly: recalled = produced it with no help; " +
+			"recalled_with_hint = needed a hint; failed = couldn't produce it. Only grade a woven word if the learner USED it " +
+			"correctly without being prompted; if they merely understood you, don't report it. Each word counts once per " +
+			"lesson; duplicates are ignored.",
+		Annotations: &mcp.ToolAnnotations{IdempotentHint: true, DestructiveHint: nonDestructive(), OpenWorldHint: nonDestructive()},
+	}, func(ctx context.Context, in RecordIn) (string, RecordOut, error) {
+		id, err := user(ctx)
+		if err != nil {
+			return "", RecordOut{}, err
+		}
+		r, err := l.Reviews.Record(ctx, id, in.SessionID, toReviews(in.Reviews))
+		if err != nil {
+			return "", RecordOut{}, err
+		}
+		setSession(ctx, r.SessionID)
+		out := recordOut(r)
+		return recordText(out), out, nil
+	})
+	addTool(reg, &mcp.Tool{
+		Name:        "search_words",
+		Title:       "Search learned words",
+		Description: "Check whether the learner already knows a word. Accepts Japanese (kanji or kana), romaji, or English.",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: nonDestructive(), OpenWorldHint: nonDestructive()},
+	}, func(ctx context.Context, in SearchIn) (string, SearchOut, error) {
+		id, err := user(ctx)
+		if err != nil {
+			return "", SearchOut{}, err
+		}
+		r, err := l.Words.Search(ctx, id, in.Query, in.Limit)
+		if err != nil {
+			return "", SearchOut{}, err
+		}
+		out := SearchOut{TotalWords: r.TotalWords, Results: []FoundOut{}}
+		for _, f := range r.Results {
+			out.Results = append(out.Results, FoundOut{Word: f.Word, Reading: f.Reading, Meaning: f.Meaning,
+				FirstSeen: f.FirstSeen.String(), State: f.State, NextReview: f.NextReview.String(), Lapses: f.Lapses})
+		}
+		return searchText(out), out, nil
+	})
+	addTool(reg, &mcp.Tool{
+		Name:  "end_session",
+		Title: "Save and finish the lesson",
+		Description: "Call this at the END of every lesson, even a short one, and in voice mode. It saves everything in one " +
+			"call: summary, new words, review results, next-lesson plan and speaking metrics. Include items even if you " +
+			"already saved some mid-lesson; duplicates are handled safely.",
+		Annotations: &mcp.ToolAnnotations{IdempotentHint: true, DestructiveHint: nonDestructive(), OpenWorldHint: nonDestructive()},
+	}, func(ctx context.Context, in EndIn) (string, EndOut, error) {
+		id, err := user(ctx)
+		if err != nil {
+			return "", EndOut{}, err
+		}
+		e, err := l.End(ctx, id, app.EndInput{SessionID: in.SessionID, Summary: trim(in.Summary), Minutes: in.Minutes, Mode: in.Mode,
+			NewWords: toWords(in.NewWords), Reviews: toReviews(in.Reviews), NextPlan: trim(in.NextPlan), GoodSentences: trimAll(in.GoodSentences),
+			LongestJPStretchMin: in.LongestJapaneseStretchMin, EnglishSwitches: in.EnglishSwitches})
+		if err != nil {
+			return "", EndOut{}, err
+		}
+		setSession(ctx, e.SessionID)
+		out := EndOut{SessionID: e.SessionID.String(), Unknown: orEmpty(e.Unknown),
+			Saved:   SavedOut{WordsAdded: e.Saved.WordsAdded, WordsKnown: e.Saved.WordsKnown, Reviews: e.Saved.Reviews, Duplicates: e.Saved.Duplicates},
+			Session: EndSessionOut{Minutes: e.Minutes, LocalDate: e.LocalDate.String()},
+			Streak:  StreakOut{Current: e.Streak.Current, Longest: e.Streak.Longest, PracticedToday: e.Streak.PracticedToday}, DueTomorrow: e.DueTomorrow}
+		return endText(out), out, nil
+	})
+}
+
+func startOut(b app.Bundle) StartOut {
+	l := b.Learner
+	out := StartOut{
+		SessionID: b.SessionID.String(), Resumed: b.Resumed, OnboardingNeeded: b.OnboardingNeeded,
+		Today: TodayOut{LocalDate: b.Today.Date.String(), Weekday: b.Today.Weekday, LocalTime: b.Today.Time, Timezone: b.Today.Zone},
+		Learner: LearnerOut{Name: l.Name, Level: l.Level, Goal: l.Goal, Romaji: l.Romaji, NativeLanguage: l.NativeLanguage,
+			Interests: orEmpty(l.Interests), TeachingNotes: l.TeachingNotes, TranscriptionQuirks: orEmpty(l.Quirks)},
+		Streak:  StreakOut{Current: b.Streak.Current, Longest: b.Streak.Longest, PracticedToday: b.Streak.PracticedToday},
+		Reviews: ReviewsOut{DueTotal: b.Reviews.DueTotal, Items: []ReviewItemOut{}},
+		Stats:   StatsOut{WordsTotal: b.Stats.WordsTotal, WordsMature: b.Stats.WordsMature, SessionsTotal: b.Stats.SessionsTotal, MinutesLast7d: b.Stats.MinutesLast7d},
+	}
+	if l.GoalDeadline != (domain.Date{}) {
+		out.Learner.GoalDeadline, out.Learner.DaysLeft = l.GoalDeadline.String(), &l.DaysLeft
+	}
+	if s := b.LastSession; s != nil {
+		ls := &LastSessionOut{Date: s.Date.String(), DaysAgo: s.DaysAgo, Summary: s.Summary, NextPlan: s.NextPlan, GoodSentences: orEmpty(s.GoodSentences)}
+		if s.LongestJPStretchMin > 0 {
+			v := s.LongestJPStretchMin
+			ls.LongestJPStretchMin = &v
+		}
+		if s.EnglishSwitches >= 0 {
+			v := s.EnglishSwitches
+			ls.EnglishSwitches = &v
+		}
+		out.LastSession = ls
+	}
+	for _, it := range b.Reviews.Items {
+		out.Reviews.Items = append(out.Reviews.Items, ReviewItemOut{Word: it.Word, Reading: it.Reading, Meaning: it.Meaning,
+			ExampleJA: it.ExampleJA, Lapses: it.Lapses, LastResult: it.LastResult, SuggestedMode: it.SuggestedMode})
+	}
+	return out
+}
+
+func recordOut(r app.Recorded) RecordOut {
+	out := RecordOut{SessionID: r.SessionID.String(), Recorded: []RecordedOut{}, Duplicates: orEmpty(r.Duplicates), Unknown: orEmpty(r.Unknown)}
+	for _, d := range r.Done {
+		out.Recorded = append(out.Recorded, RecordedOut{Word: d.Word, Result: d.Result, NextReview: d.NextReview.String(), IntervalDays: d.IntervalDays})
+	}
+	return out
+}
+
+// ---- compact texts ----
+
+func addText(o AddWordsOut) string {
+	var parts []string
+	if len(o.Added) > 0 {
+		var w []string
+		for _, a := range o.Added {
+			w = append(w, a.Word)
+		}
+		parts = append(parts, fmt.Sprintf("Saved %d new: %s (first review %s).", len(o.Added), strings.Join(w, ", "), o.Added[0].FirstReview))
+	}
+	if len(o.AlreadyKnown) > 0 {
+		var w []string
+		for _, k := range o.AlreadyKnown {
+			w = append(w, fmt.Sprintf("%s (seen %d times since %s)", k.Word, k.Encounters, k.FirstSeen))
+		}
+		parts = append(parts, "Already known, schedule kept: "+strings.Join(w, ", ")+".")
+	}
+	return strings.Join(parts, " ")
+}
+
+func recordText(o RecordOut) string {
+	var parts []string
+	if len(o.Recorded) > 0 {
+		var w []string
+		for _, r := range o.Recorded {
+			w = append(w, fmt.Sprintf("%s %s, next %s (%d days)", r.Word, r.Result, r.NextReview, r.IntervalDays))
+		}
+		parts = append(parts, fmt.Sprintf("Recorded %d: %s.", len(o.Recorded), strings.Join(w, "; ")))
+	}
+	if len(o.Duplicates) > 0 {
+		parts = append(parts, "Already graded or taught in this lesson: "+strings.Join(o.Duplicates, ", ")+".")
+	}
+	if len(o.Unknown) > 0 {
+		parts = append(parts, "Not in the word list (use add_words if you taught them): "+strings.Join(o.Unknown, ", ")+".")
+	}
+	if len(parts) == 0 {
+		return "Nothing recorded."
+	}
+	return strings.Join(parts, " ")
+}
+
+func searchText(o SearchOut) string {
+	if len(o.Results) == 0 {
+		return fmt.Sprintf("No match among %d words.", o.TotalWords)
+	}
+	var w []string
+	for _, f := range o.Results {
+		w = append(w, fmt.Sprintf("%s(%s) %s, %s, next review %s", f.Word, f.Reading, cut(one(f.Meaning), 60), f.State, f.NextReview))
+	}
+	return fmt.Sprintf("%d of %d words match: %s", len(o.Results), o.TotalWords, strings.Join(w, " · "))
+}
+
+func endText(o EndOut) string {
+	s := o.Saved
+	text := fmt.Sprintf("Saved: %d new words, %d already known, %d reviews", s.WordsAdded, s.WordsKnown, s.Reviews)
+	if s.Duplicates > 0 {
+		text += fmt.Sprintf(" (%d duplicates ignored)", s.Duplicates)
+	}
+	text += fmt.Sprintf(". Lesson of %d minutes on %s. Streak %d (longest %d). Due tomorrow: %d.",
+		o.Session.Minutes, o.Session.LocalDate, o.Streak.Current, o.Streak.Longest, o.DueTomorrow)
+	if len(o.Unknown) > 0 {
+		text += " Not in the word list: " + strings.Join(o.Unknown, ", ") + "."
+	}
+	return text
+}

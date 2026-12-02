@@ -189,3 +189,29 @@ func TestEmptyModeIsText(t *testing.T) {
 		t.Errorf("%q %v", m, err)
 	}
 }
+
+func (f faultyTx) UpsertWord(ctx context.Context, w store.Word, lessonStart time.Time) (store.Word, bool, error) {
+	if f.fail == "UpsertWord" {
+		return store.Word{}, false, errInjected
+	}
+	return f.Tx.UpsertWord(ctx, w, lessonStart)
+}
+
+func (f faultyTx) CreateReviewLog(ctx context.Context, l store.ReviewLog) error {
+	if f.fail == "CreateReviewLog" {
+		return errInjected
+	}
+	return f.Tx.CreateReviewLog(ctx, l)
+}
+
+func (f faultyTx) SetSessionNotes(ctx context.Context, id uuid.UUID, n store.SessionNotes) error {
+	if f.fail == "SetSessionNotes" {
+		return errInjected
+	}
+	return f.Tx.SetSessionNotes(ctx, id, n)
+}
+
+// Savepoint keeps the fault inside nested work.
+func (f faultyTx) Savepoint(ctx context.Context, fn func(store.Tx) error) error {
+	return f.Tx.Savepoint(ctx, func(inner store.Tx) error { return fn(faultyTx{inner, f.fail}) })
+}

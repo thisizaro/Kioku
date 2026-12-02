@@ -240,6 +240,8 @@ type Tx interface {
 	SearchWords(ctx context.Context, userID uuid.UUID, q WordQuery, limit int) ([]WordCard, int, error)
 
 	Profile(ctx context.Context, userID uuid.UUID) (Profile, error)
+	// SetSessionNotes stores the notes it is given and keeps the rest: an empty string or
+	// list, a 0 stretch and -1 switches mean "not given".
 	SetSessionNotes(ctx context.Context, id uuid.UUID, n SessionNotes) error
 	// LastFinishedSession is the user's closed or auto-closed session that ended last,
 	// leaving out except.

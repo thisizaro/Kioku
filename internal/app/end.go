@@ -1,0 +1,123 @@
+package app
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"github.com/google/uuid"
+
+	"github.com/thisizaro/kioku/internal/domain"
+	"github.com/thisizaro/kioku/internal/store"
+)
+
+// EndInput is everything Claude sends when a lesson ends.
+type EndInput struct {
+	SessionID           string
+	Summary             string
+	Minutes             *int
+	Mode                string
+	NewWords            []WordInput
+	Reviews             []ReviewInput
+	NextPlan            string
+	GoodSentences       []string
+	LongestJPStretchMin *float64
+	EnglishSwitches     *int
+}
+
+// Saved counts what end_session stored.
+type Saved struct {
+	WordsAdded, WordsKnown, Reviews, Duplicates int
+}
+
+// Ended is the result of End.
+type Ended struct {
+	SessionID   uuid.UUID
+	Saved       Saved
+	Unknown     []string
+	Minutes     int
+	LocalDate   domain.Date
+	Streak      domain.Streak
+	DueTomorrow int // due by the end of tomorrow, overdue included
+}
+
+// End saves a whole lesson in one transaction: words, reviews, notes, then the session is
+// closed. Calling it again for the same lesson saves nothing twice and updates the notes.
+func (l *Lessons) End(ctx context.Context, userID uuid.UUID, in EndInput) (Ended, error) {
+	if store.HasNUL(append([]string{in.Summary, in.NextPlan}, in.GoodSentences...)...) {
+		return Ended{}, &domain.KiokuError{Field: "summary", Message: "the lesson notes contain a NUL character"}
+	}
+	if strings.TrimSpace(in.Summary) == "" {
+		return Ended{}, &domain.KiokuError{Field: "summary", Message: "is required: 2 to 4 sentences about the lesson"}
+	}
+	if in.Minutes != nil && (*in.Minutes < 1 || *in.Minutes > maxMinutes) {
+		return Ended{}, &domain.KiokuError{Field: "minutes", Message: fmt.Sprintf("must be 1 to %d", maxMinutes)}
+	}
+	if in.Mode != "" {
+		if _, err := checkMode(in.Mode); err != nil {
+			return Ended{}, err
+		}
+	}
+	var out Ended
+	err := l.DB.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		user, err := tx.LockUser(ctx, userID)
+		if err != nil {
+			return err
+		}
+		loc, err := domain.Location(user.Timezone)
+		if err != nil {
+			return fmt.Errorf("user time zone: %w", err)
+		}
+		ses, err := l.Sessions.Resolve(ctx, tx, user, in.SessionID, ForEnd)
+		if err != nil {
+			return err
+		}
+		added, err := l.Words.AddIn(ctx, tx, user, ses, in.NewWords)
+		if err != nil {
+			return err
+		}
+		rec, err := l.Reviews.RecordIn(ctx, tx, user, ses, in.Reviews)
+		if err != nil {
+			return err
+		}
+		if in.Mode != "" && in.Mode != ses.Mode {
+			if err := tx.SetSessionMode(ctx, ses.ID, in.Mode); err != nil {
+				return err
+			}
+		}
+		notes := store.SessionNotes{Summary: strings.TrimSpace(in.Summary), NextPlan: strings.TrimSpace(in.NextPlan),
+			GoodSentences: in.GoodSentences, EnglishSwitches: -1}
+		if in.LongestJPStretchMin != nil {
+			notes.LongestJPStretchMin = *in.LongestJPStretchMin
+		}
+		if in.EnglishSwitches != nil {
+			notes.EnglishSwitches = *in.EnglishSwitches
+		}
+		if err := tx.SetSessionNotes(ctx, ses.ID, notes); err != nil {
+			return err
+		}
+		closed, err := l.Sessions.Close(ctx, tx, ses, in.Minutes)
+		if err != nil {
+			return err
+		}
+		days, err := tx.PracticeDays(ctx, user.ID)
+		if err != nil {
+			return err
+		}
+		today := domain.LocalDate(l.Clock.Now(), loc)
+		_, due, err := tx.DueCards(ctx, user.ID, today.AddDays(2).Start(loc), 0)
+		if err != nil {
+			return err
+		}
+		out = Ended{
+			SessionID: ses.ID, Unknown: rec.Unknown, Minutes: closed.Minutes, LocalDate: closed.LocalDate,
+			Saved:  Saved{WordsAdded: len(added.New), WordsKnown: len(added.Known), Reviews: len(rec.Done), Duplicates: len(rec.Duplicates)},
+			Streak: domain.StreakOf(days, today), DueTomorrow: due,
+		}
+		return nil
+	})
+	if err != nil {
+		return Ended{}, fmt.Errorf("end session: %w", err)
+	}
+	return out, nil
+}

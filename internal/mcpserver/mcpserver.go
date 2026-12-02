@@ -9,6 +9,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/thisizaro/kioku/internal/app"
 	"github.com/thisizaro/kioku/internal/clock"
 )
 
@@ -33,7 +34,7 @@ func New(version string, c clock.Clock, l *slog.Logger, opts ...Option) *mcp.Ser
 		Name:        "ping",
 		Title:       "Check the connection",
 		Description: "Returns the server time in UTC and IST.",
-		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: nonDestructive(), OpenWorldHint: nonDestructive()},
 	}, func(context.Context, pingIn) (string, pingOut, error) {
 		t := c.Now()
 		out := pingOut{NowUTC: t.UTC().Format(time.RFC3339), NowIST: t.In(ist).Format(time.RFC3339)}
@@ -45,6 +46,9 @@ func New(version string, c clock.Clock, l *slog.Logger, opts ...Option) *mcp.Ser
 // Option adjusts the server.
 type Option func(*registry)
 
+// WithLessons adds the lesson tools.
+func WithLessons(l *app.Lessons) Option { return func(r *registry) { r.lessons = l } }
+
 // WithDeadline limits how long one tool call may run. The SDK does not pass on the HTTP
 // request's deadline, so it is set here.
 func WithDeadline(d time.Duration) Option { return func(r *registry) { r.deadline = d } }
@@ -55,6 +59,9 @@ func newServer(version string, c clock.Clock, l *slog.Logger, opts ...Option) (*
 	reg := &registry{server: s, names: map[string]bool{}, deadline: 25 * time.Second}
 	for _, o := range opts {
 		o(reg)
+	}
+	if reg.lessons != nil {
+		addLessonTools(reg, reg.lessons)
 	}
 	s.AddReceivingMiddleware(logCalls(reg, c, l))
 	return s, reg

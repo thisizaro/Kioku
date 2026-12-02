@@ -13,6 +13,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/thisizaro/kioku/internal/app"
 	"github.com/thisizaro/kioku/internal/auth"
 	"github.com/thisizaro/kioku/internal/clock"
 	"github.com/thisizaro/kioku/internal/domain"
@@ -24,6 +25,7 @@ type registry struct {
 	server   *mcp.Server
 	names    map[string]bool
 	deadline time.Duration
+	lessons  *app.Lessons
 }
 
 // callRecord collects what the tool_call log line needs. Handlers fill it through the context.

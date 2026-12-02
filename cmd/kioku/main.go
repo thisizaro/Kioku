@@ -19,12 +19,14 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/thisizaro/kioku/internal/app"
 	"github.com/thisizaro/kioku/internal/auth"
 	"github.com/thisizaro/kioku/internal/clock"
 	"github.com/thisizaro/kioku/internal/config"
 	"github.com/thisizaro/kioku/internal/httpserver"
 	"github.com/thisizaro/kioku/internal/logging"
 	"github.com/thisizaro/kioku/internal/mcpserver"
+	"github.com/thisizaro/kioku/internal/srs"
 	"github.com/thisizaro/kioku/internal/store/postgres"
 )
 
@@ -85,6 +87,7 @@ func serve(ctx context.Context, getenv func(string) string, logs io.Writer) erro
 	logger := logging.New(logs, cfg.LogLevel)
 	var ready func(context.Context) error
 	var tokens httpserver.Resolver
+	var mcpOpts []mcpserver.Option
 	if cfg.DatabaseURL != "" {
 		db, err := postgres.Open(ctx, cfg.DatabaseURL)
 		if err != nil {
@@ -92,6 +95,7 @@ func serve(ctx context.Context, getenv func(string) string, logs io.Writer) erro
 		}
 		defer closeWithin(time.Second, db.Close, logger)
 		ready = db.Ping
+		mcpOpts = append(mcpOpts, mcpserver.WithLessons(app.NewLessons(db, clock.Real{}, srs.NewScheduler())))
 		if cfg.TokenPepper != "" {
 			tokens = (&auth.Service{DB: db, Pepper: cfg.TokenPepper, Clock: clock.Real{}}).ForLabel(auth.LabelConnector)
 		}
@@ -107,7 +111,7 @@ func serve(ctx context.Context, getenv func(string) string, logs io.Writer) erro
 		AllowedHosts:    cfg.AllowedHosts,
 		Tokens:          tokens,
 		RateLimitPerMin: cfg.RateLimitPerMin,
-		MCP:             mcpserver.New(version, clock.Real{}, logger),
+		MCP:             mcpserver.New(version, clock.Real{}, logger, mcpOpts...),
 		Logger:          logger,
 		Clock:           clock.Real{},
 		Ready:           ready,

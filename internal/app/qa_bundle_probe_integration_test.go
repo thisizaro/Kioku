@@ -22,7 +22,7 @@ func TestProbeBundleOnPostgres(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer conn.Close(ctx)
+		defer func() { _ = conn.Close(ctx) }()
 		if _, err := conn.Exec(ctx, `UPDATE learner_profiles SET goal_deadline = $2::date WHERE user_id = $1`, u.ID, d); err != nil {
 			t.Fatal(err)
 		}

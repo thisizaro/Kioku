@@ -288,7 +288,10 @@ func (r *Reviews) RecordIn(ctx context.Context, tx store.Tx, user store.User, se
 			return Recorded{}, &domain.KiokuError{Field: fmt.Sprintf("reviews[%d].mode", i), Message: "must be production, woven or recognition_voice"}
 		}
 		norm := japanese.NormalizeSurface(in.Word)
-		if norm == "" || store.HasNUL(in.Word, in.Note) {
+		if store.HasNUL(in.Note) {
+			return Recorded{}, &domain.KiokuError{Field: fmt.Sprintf("reviews[%d].note", i), Message: "contains a NUL character"}
+		}
+		if norm == "" || store.HasNUL(in.Word) {
 			return Recorded{}, &domain.KiokuError{Field: fmt.Sprintf("reviews[%d].word", i), Message: "must be a word, not only punctuation"}
 		}
 		items = append(items, item{in, norm})

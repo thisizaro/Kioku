@@ -944,6 +944,16 @@ func sessionNotes(t *testing.T, db store.DB) {
 		if err != nil || s.ID != current.ID || n.Summary != "" || n.EnglishSwitches != -1 || n.GoodSentences == nil {
 			t.Errorf("without notes: %+v %+v %v", s, n, err)
 		}
+		// A later call with only a new summary keeps everything else.
+		return tx.SetSessionNotes(ctx, last.ID, store.SessionNotes{Summary: "新しい", EnglishSwitches: -1})
+	})
+	inTx(t, db, func(ctx context.Context, tx store.Tx) error {
+		_, n, err := tx.LastFinishedSession(ctx, u.ID, current.ID)
+		want := notes
+		want.Summary = "新しい"
+		if err != nil || !reflect.DeepEqual(n, want) {
+			t.Errorf("partial update: %+v %v, want %+v", n, err, want)
+		}
 		return nil
 	})
 }

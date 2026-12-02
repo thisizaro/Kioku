@@ -7,7 +7,7 @@ Live checklist. Agents update the Status block and tick tasks as they finish the
 | | |
 |---|---|
 | Current milestone | M1 Core memory |
-| Current task | T1.9 MCP tools (end_session service written, tools next) |
+| Current task | T1.10 Instructions v1 and contract golden |
 | Current branch | `m1-core-memory` |
 | Last green `make check` | 2026-12-02 05:32 IST, with `make test-integration`, on the tree of the next commit |
 | Last updated | 2026-12-02 05:32 IST, T1.2 done |
@@ -114,7 +114,7 @@ Carried over from the M0 reviews:
 - [x] T1.6 Sessions and streaks: QA found 3 bugs (retry closing an older lesson, stale id revived, rounding), fixed with its tests; runs on both stores (DEC-0036). Committed together with T1.7, which shares its store files
 - [x] T1.7 Words and reviews: QA found 5 defects (NUL, foreign card, merged repeats, Latin words, empty review word), fixed with its tests; concurrent reviews checked on Postgres (DEC-0037)
 - [x] T1.8 Context bundle and formatting: golden text 933 characters for a seeded learner; runs on both stores; QA found an abandoned lesson hiding the real one, unstable ties and unbounded text, all fixed (DEC-0038)
-- [ ] T1.9 MCP tools (start_session, add_words, record_reviews, search_words, end_session)
+- [x] T1.9 MCP tools (start_session, add_words, record_reviews, search_words, end_session): e2e on Postgres incl. isolation and concurrent retries; security and QA findings fixed (NUL, trimming, notes merge); ping kept (DEC-0039)
 - [ ] T1.10 Instructions v1 and contract golden
 - [ ] T1.11 [human] Deploy and acceptance (A1 to A4, A6), then a week of daily use
 
