@@ -136,12 +136,8 @@ func (l *Lessons) fill(ctx context.Context, tx store.Tx, userID uuid.UUID, ses s
 	if err != nil {
 		return err
 	}
-	b.OnboardingNeeded = p.Level == "" || p.Goal == ""
-	b.Learner = Learner{Name: user.DisplayName, Level: p.Level, Goal: p.Goal, NativeLanguage: p.NativeLanguage,
-		GoalDeadline: p.GoalDeadline, Romaji: p.Romaji, Interests: p.Interests, Quirks: p.Quirks, TeachingNotes: p.TeachingNotes}
-	if p.GoalDeadline != (domain.Date{}) {
-		b.Learner.DaysLeft = p.GoalDeadline.Sub(today)
-	}
+	b.OnboardingNeeded = onboardingNeeded(p)
+	b.Learner = learnerOf(user, p, today)
 
 	days, err := tx.PracticeDays(ctx, user.ID)
 	if err != nil {

@@ -64,6 +64,7 @@ func Run(t *testing.T, open func(t *testing.T) store.DB) {
 		"stats":                             stats,
 		"latest closed by end time":         latestClosed,
 		"mistakes":                          mistakes,
+		"profile and user updates":          profileUpdates,
 		"cancelled context":                 cancelledContext,
 	} {
 		t.Run(name, func(t *testing.T) { f(t, open(t)) })
@@ -1119,4 +1120,48 @@ func mistakes(t *testing.T, db store.DB) {
 	if !errors.Is(err, store.ErrDuplicate) {
 		t.Errorf("a second pattern with the same key: %v", err)
 	}
+}
+
+func profileUpdates(t *testing.T, db store.DB) {
+	u, other := withUser(t, db), withUser(t, db)
+	inTx(t, db, func(ctx context.Context, tx store.Tx) error {
+		if err := tx.CreateProfile(ctx, u.ID); err != nil {
+			return err
+		}
+		return tx.CreateProfile(ctx, other.ID)
+	})
+	want := store.Profile{UserID: u.ID, NativeLanguage: "English", Level: "upper_beginner", Goal: "basic conversation",
+		GoalDeadline: domain.Date{Year: 2027, Month: time.March, Day: 1}, Romaji: false, TeachingNotes: "- 2026-12-09: short questions",
+		Interests: []string{"Naruto", `"quotes"`}, Quirks: []string{"Asta as ashita"}, ReviewCapText: 20, ReviewCapVoice: 8,
+		OnboardedAt: at}
+	inTx(t, db, func(ctx context.Context, tx store.Tx) error {
+		if err := tx.SaveProfile(ctx, want, at); err != nil {
+			return err
+		}
+		u.DisplayName, u.Timezone = "新しい名前", "Europe/Berlin"
+		return tx.UpdateUser(ctx, u)
+	})
+	inTx(t, db, func(ctx context.Context, tx store.Tx) error {
+		got, err := tx.Profile(ctx, u.ID)
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("got %+v %v, want %+v", got, err, want)
+		}
+		gotU, err := tx.LockUser(ctx, u.ID)
+		if err != nil || gotU.DisplayName != "新しい名前" || gotU.Timezone != "Europe/Berlin" {
+			t.Errorf("user %+v %v", gotU, err)
+		}
+		if p, _ := tx.Profile(ctx, other.ID); p.Goal != "" {
+			t.Errorf("another learner's profile changed: %+v", p)
+		}
+		return nil
+	})
+	cleared := want
+	cleared.GoalDeadline, cleared.OnboardedAt, cleared.Interests = domain.Date{}, time.Time{}, []string{}
+	inTx(t, db, func(ctx context.Context, tx store.Tx) error { return tx.SaveProfile(ctx, cleared, at) })
+	inTx(t, db, func(ctx context.Context, tx store.Tx) error {
+		if got, err := tx.Profile(ctx, u.ID); err != nil || !reflect.DeepEqual(got, cleared) {
+			t.Errorf("clearing: %+v %v", got, err)
+		}
+		return nil
+	})
 }

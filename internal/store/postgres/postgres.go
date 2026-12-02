@@ -701,3 +701,42 @@ func (t tx) PatternKeys(ctx context.Context, userID uuid.UUID, limit int) ([]str
 	}
 	return out, wrap("pattern keys", err)
 }
+
+func (t tx) SaveProfile(ctx context.Context, p store.Profile, at time.Time) error {
+	if store.HasNUL(append(append([]string{p.Level, p.Goal, p.TeachingNotes, p.NativeLanguage}, p.Interests...), p.Quirks...)...) {
+		return store.ErrInvalidText
+	}
+	interests, err := json.Marshal(nonNil(p.Interests))
+	if err != nil {
+		return fmt.Errorf("interests: %w", err)
+	}
+	quirks, err := json.Marshal(nonNil(p.Quirks))
+	if err != nil {
+		return fmt.Errorf("quirks: %w", err)
+	}
+	var deadline *string
+	if p.GoalDeadline != (domain.Date{}) {
+		d := p.GoalDeadline.String()
+		deadline = &d
+	}
+	tag, err := t.Exec(ctx, `UPDATE learner_profiles SET native_language = $2, level = $3, goal = $4, goal_deadline = $5::date,
+		romaji = $6, teaching_notes = $7, interests = $8::jsonb, transcription_quirks = $9::jsonb, review_cap_text = $10,
+		review_cap_voice = $11, onboarded_at = $12, updated_at = $13 WHERE user_id = $1`,
+		p.UserID, p.NativeLanguage, nullStr(p.Level), nullStr(p.Goal), deadline, p.Romaji, p.TeachingNotes, string(interests),
+		string(quirks), p.ReviewCapText, p.ReviewCapVoice, nullTime(p.OnboardedAt), at)
+	if err == nil && tag.RowsAffected() == 0 {
+		return fmt.Errorf("save profile: %w", store.ErrNotFound)
+	}
+	return wrap("save profile", err)
+}
+
+func (t tx) UpdateUser(ctx context.Context, u store.User) error {
+	if store.HasNUL(u.DisplayName, u.Timezone) {
+		return store.ErrInvalidText
+	}
+	tag, err := t.Exec(ctx, `UPDATE users SET display_name = $2, timezone = $3 WHERE id = $1`, u.ID, u.DisplayName, u.Timezone)
+	if err == nil && tag.RowsAffected() == 0 {
+		return fmt.Errorf("update user: %w", store.ErrNotFound)
+	}
+	return wrap("update user", err)
+}

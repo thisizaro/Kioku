@@ -7,7 +7,7 @@ Live checklist. Agents update the Status block and tick tasks as they finish the
 | | |
 |---|---|
 | Current milestone | M2 Learner model |
-| Current task | T2.3 update_profile and onboarding, then the combined M2 review |
+| Current task | M2 combined review, then M3 |
 | Current branch | `m2-learner-model` (from `m1-core-memory`) |
 | Last green `make check` | 2026-12-02 14:59 IST, with `make test-integration` and `make cover`, on the M1 close commit |
 | Last updated | 2026-12-02 14:59 IST, M1 closed |
@@ -154,8 +154,8 @@ Plan:
 
 - [x] T2.1 Migration 00003 (00002 holds M1 indexes) and the mistake state machine
 - [x] T2.2 log_mistakes, mistakes in end_session, focus mistakes in start_session: both stores, e2e green (DEC-0041); combined review pending with T2.3
-- [ ] T2.3 update_profile, profile updates in end_session, onboarding flag
-- [ ] T2.4 Instructions: mistakes, notes, quirks, onboarding
+- [x] T2.3 update_profile, profile updates in end_session, onboarding flag: both stores, e2e green (DEC-0042)
+- [x] T2.4 Instructions: mistakes, notes, quirks, onboarding: 609 words, names only real tools (tested); golden updated
 - [ ] T2.5 [human] Acceptance A1 to A6 and 10 days of use
 
 Pull request description:

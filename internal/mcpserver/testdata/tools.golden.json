@@ -275,6 +275,114 @@
           "description": "what to do next lesson (up to 300 chars)",
           "type": "string"
         },
+        "profile_updates": {
+          "description": "anything learned about the learner, as in update_profile",
+          "properties": {
+            "goal": {
+              "description": "e.g. basic conversation (up to 120 chars)",
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "goal_deadline": {
+              "description": "YYYY-MM-DD, or empty to clear",
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "interests_add": {
+              "description": "up to 20, each up to 60 chars",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "null",
+                "array"
+              ]
+            },
+            "interests_remove": {
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "null",
+                "array"
+              ]
+            },
+            "level": {
+              "description": "absolute_beginner, beginner, upper_beginner, lower_intermediate or intermediate",
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "name": {
+              "description": "what to call the learner (1 to 80 chars)",
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "review_cap_text": {
+              "description": "due words per text lesson, 0 to 40",
+              "type": [
+                "null",
+                "integer"
+              ]
+            },
+            "review_cap_voice": {
+              "description": "due words per voice lesson, 0 to 30",
+              "type": [
+                "null",
+                "integer"
+              ]
+            },
+            "romaji": {
+              "description": "whether to show romaji",
+              "type": [
+                "null",
+                "boolean"
+              ]
+            },
+            "teaching_notes_append": {
+              "description": "one short note on how to teach this learner (up to 400 chars); saved with today's date",
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "teaching_notes_replace": {
+              "description": "use rarely: rewrite all notes concisely, up to 2000 chars",
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "timezone": {
+              "description": "IANA zone, e.g. Asia/Kolkata",
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "transcription_quirks_add": {
+              "description": "recurring speech-recognition errors, each up to 120 chars",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "null",
+                "array"
+              ]
+            }
+          },
+          "type": [
+            "null",
+            "object"
+          ]
+        },
         "reviews": {
           "description": "graded reviews, up to 30",
           "items": {
@@ -1128,5 +1236,192 @@
       "type": "object"
     },
     "title": "Start or resume a Japanese lesson"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Save facts about the learner and how to teach them: onboarding answers, teaching notes (how to pitch questions, pacing), interests, speech-recognition quirks, goal and deadline, romaji preference, time zone. Omitted fields stay as they are.",
+    "inputSchema": {
+      "properties": {
+        "goal": {
+          "description": "e.g. basic conversation (up to 120 chars)",
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "goal_deadline": {
+          "description": "YYYY-MM-DD, or empty to clear",
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "interests_add": {
+          "description": "up to 20, each up to 60 chars",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "interests_remove": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "level": {
+          "description": "absolute_beginner, beginner, upper_beginner, lower_intermediate or intermediate",
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "name": {
+          "description": "what to call the learner (1 to 80 chars)",
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "review_cap_text": {
+          "description": "due words per text lesson, 0 to 40",
+          "type": [
+            "null",
+            "integer"
+          ]
+        },
+        "review_cap_voice": {
+          "description": "due words per voice lesson, 0 to 30",
+          "type": [
+            "null",
+            "integer"
+          ]
+        },
+        "romaji": {
+          "description": "whether to show romaji",
+          "type": [
+            "null",
+            "boolean"
+          ]
+        },
+        "teaching_notes_append": {
+          "description": "one short note on how to teach this learner (up to 400 chars); saved with today's date",
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "teaching_notes_replace": {
+          "description": "use rarely: rewrite all notes concisely, up to 2000 chars",
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "timezone": {
+          "description": "IANA zone, e.g. Asia/Kolkata",
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "transcription_quirks_add": {
+          "description": "recurring speech-recognition errors, each up to 120 chars",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "name": "update_profile",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "learner": {
+          "additionalProperties": false,
+          "properties": {
+            "days_left": {
+              "type": [
+                "null",
+                "integer"
+              ]
+            },
+            "goal": {
+              "type": "string"
+            },
+            "goal_deadline": {
+              "type": "string"
+            },
+            "interests": {
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "null",
+                "array"
+              ]
+            },
+            "level": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "native_language": {
+              "type": "string"
+            },
+            "romaji": {
+              "type": "boolean"
+            },
+            "teaching_notes": {
+              "type": "string"
+            },
+            "transcription_quirks": {
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "null",
+                "array"
+              ]
+            }
+          },
+          "required": [
+            "name",
+            "romaji",
+            "native_language",
+            "interests",
+            "teaching_notes",
+            "transcription_quirks"
+          ],
+          "type": "object"
+        },
+        "onboarding_needed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "onboarding_needed",
+        "learner"
+      ],
+      "type": "object"
+    },
+    "title": "Save what you learned about the learner"
   }
 ]

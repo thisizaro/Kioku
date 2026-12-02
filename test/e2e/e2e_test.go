@@ -118,7 +118,7 @@ func TestEveryToolEndToEnd(t *testing.T) {
 	h := start(t)
 	cs := h.client(t, h.toks[auth.LabelConnector])
 	tools, err := cs.ListTools(context.Background(), nil)
-	if err != nil || len(tools.Tools) != 7 {
+	if err != nil || len(tools.Tools) != 8 {
 		t.Fatalf("%v %v", tools, err)
 	}
 	if res, err := cs.ListTools(context.Background(), nil); err != nil || res == nil {

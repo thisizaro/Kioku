@@ -20,6 +20,7 @@ type EndInput struct {
 	NewWords            []WordInput
 	Reviews             []ReviewInput
 	Mistakes            []MistakeInput
+	Profile             *ProfilePatch
 	NextPlan            string
 	GoodSentences       []string
 	LongestJPStretchMin *float64
@@ -90,6 +91,11 @@ func (l *Lessons) End(ctx context.Context, userID uuid.UUID, in EndInput) (Ended
 		for _, m := range mistakes {
 			if m.Problem == "" && m.Changed != "ignored" {
 				logged++
+			}
+		}
+		if in.Profile != nil {
+			if _, _, err := l.applyProfile(ctx, tx, user, *in.Profile); err != nil {
+				return err
 			}
 		}
 		if in.Mode != "" && in.Mode != ses.Mode {

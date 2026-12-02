@@ -271,6 +271,10 @@ type Tx interface {
 	SearchWords(ctx context.Context, userID uuid.UUID, q WordQuery, limit int) ([]WordCard, int, error)
 
 	Profile(ctx context.Context, userID uuid.UUID) (Profile, error)
+	// SaveProfile writes every profile field and updated_at.
+	SaveProfile(ctx context.Context, p Profile, at time.Time) error
+	// UpdateUser writes the user's display name and time zone.
+	UpdateUser(ctx context.Context, u User) error
 	// SetSessionNotes stores the notes it is given and keeps the rest: an empty string or
 	// list, a 0 stretch and -1 switches mean "not given".
 	SetSessionNotes(ctx context.Context, id uuid.UUID, n SessionNotes) error

@@ -59,6 +59,39 @@ type LogMistakesIn struct {
 	Items []MistakeIn `json:"items" jsonschema:"1 to 20 observations"`
 }
 
+// ProfileIn changes the learner profile; omitted fields stay as they are (ARCHITECTURE 8.9).
+type ProfileIn struct {
+	Name                   *string  `json:"name,omitempty" jsonschema:"what to call the learner (1 to 80 chars)"`
+	Level                  *string  `json:"level,omitempty" jsonschema:"absolute_beginner, beginner, upper_beginner, lower_intermediate or intermediate"`
+	Goal                   *string  `json:"goal,omitempty" jsonschema:"e.g. basic conversation (up to 120 chars)"`
+	GoalDeadline           *string  `json:"goal_deadline,omitempty" jsonschema:"YYYY-MM-DD, or empty to clear"`
+	Romaji                 *bool    `json:"romaji,omitempty" jsonschema:"whether to show romaji"`
+	Timezone               *string  `json:"timezone,omitempty" jsonschema:"IANA zone, e.g. Asia/Kolkata"`
+	TeachingNotesAppend    *string  `json:"teaching_notes_append,omitempty" jsonschema:"one short note on how to teach this learner (up to 400 chars); saved with today's date"`
+	TeachingNotesReplace   *string  `json:"teaching_notes_replace,omitempty" jsonschema:"use rarely: rewrite all notes concisely, up to 2000 chars"`
+	InterestsAdd           []string `json:"interests_add,omitempty" jsonschema:"up to 20, each up to 60 chars"`
+	InterestsRemove        []string `json:"interests_remove,omitempty"`
+	TranscriptionQuirksAdd []string `json:"transcription_quirks_add,omitempty" jsonschema:"recurring speech-recognition errors, each up to 120 chars"`
+	ReviewCapText          *int     `json:"review_cap_text,omitempty" jsonschema:"due words per text lesson, 0 to 40"`
+	ReviewCapVoice         *int     `json:"review_cap_voice,omitempty" jsonschema:"due words per voice lesson, 0 to 30"`
+}
+
+func (p ProfileIn) patch() app.ProfilePatch {
+	return app.ProfilePatch{Name: p.Name, Level: p.Level, Goal: p.Goal, GoalDeadline: p.GoalDeadline, Timezone: p.Timezone,
+		TeachingNotesAppend: p.TeachingNotesAppend, TeachingNotesReplace: p.TeachingNotesReplace, Romaji: p.Romaji,
+		InterestsAdd: p.InterestsAdd, InterestsRemove: p.InterestsRemove, QuirksAdd: p.TranscriptionQuirksAdd,
+		ReviewCapText: p.ReviewCapText, ReviewCapVoice: p.ReviewCapVoice}
+}
+
+// Validate implements input. The rules live in app, so every caller gets the same ones.
+func (p ProfileIn) Validate() error { return nil }
+
+// UpdateProfileOut is update_profile's output.
+type UpdateProfileOut struct {
+	OnboardingNeeded bool       `json:"onboarding_needed"`
+	Learner          LearnerOut `json:"learner"`
+}
+
 // StartIn is start_session's input.
 type StartIn struct {
 	Mode       string `json:"mode,omitempty" jsonschema:"text (default) or voice"`
@@ -92,6 +125,7 @@ type EndIn struct {
 	NewWords                  []WordIn    `json:"new_words,omitempty" jsonschema:"words taught in this lesson, up to 30"`
 	Reviews                   []ReviewIn  `json:"reviews,omitempty" jsonschema:"graded reviews, up to 30"`
 	Mistakes                  []MistakeIn `json:"mistakes,omitempty" jsonschema:"recurring error patterns and correct uses, up to 20"`
+	ProfileUpdates            *ProfileIn  `json:"profile_updates,omitempty" jsonschema:"anything learned about the learner, as in update_profile"`
 	NextPlan                  string      `json:"next_plan,omitempty" jsonschema:"what to do next lesson (up to 300 chars)"`
 	GoodSentences             []string    `json:"good_sentences,omitempty" jsonschema:"up to 5 sentences the learner said well, verbatim"`
 	LongestJapaneseStretchMin *float64    `json:"longest_japanese_stretch_min,omitempty" jsonschema:"longest stretch the learner stayed in Japanese, minutes, your estimate"`
@@ -517,6 +551,24 @@ func patternsOut(rs []app.MistakeResult) []PatternOut {
 	return out
 }
 
+func profilePatch(p *ProfileIn) *app.ProfilePatch {
+	if p == nil {
+		return nil
+	}
+	patch := p.patch()
+	return &patch
+}
+
+func learnerOut(l app.Learner) LearnerOut {
+	out := LearnerOut{Name: l.Name, Level: l.Level, Goal: l.Goal, Romaji: l.Romaji, NativeLanguage: l.NativeLanguage,
+		Interests: orEmpty(l.Interests), TeachingNotes: l.TeachingNotes, TranscriptionQuirks: orEmpty(l.Quirks)}
+	if l.GoalDeadline != (domain.Date{}) {
+		days := l.DaysLeft
+		out.GoalDeadline, out.DaysLeft = l.GoalDeadline.String(), &days
+	}
+	return out
+}
+
 func orEmpty[T any](s []T) []T {
 	if s == nil {
 		return []T{}
@@ -612,6 +664,29 @@ func addLessonTools(reg *registry, l *app.Lessons) {
 		return mistakesText(out.Patterns), out, nil
 	})
 	addTool(reg, &mcp.Tool{
+		Name:  "update_profile",
+		Title: "Save what you learned about the learner",
+		Description: "Save facts about the learner and how to teach them: onboarding answers, teaching notes (how to pitch " +
+			"questions, pacing), interests, speech-recognition quirks, goal and deadline, romaji preference, time zone. " +
+			"Omitted fields stay as they are.",
+		Annotations: &mcp.ToolAnnotations{IdempotentHint: true, DestructiveHint: nonDestructive(), OpenWorldHint: nonDestructive()},
+	}, func(ctx context.Context, in ProfileIn) (string, UpdateProfileOut, error) {
+		id, err := user(ctx)
+		if err != nil {
+			return "", UpdateProfileOut{}, err
+		}
+		got, err := l.UpdateProfile(ctx, id, in.patch())
+		if err != nil {
+			return "", UpdateProfileOut{}, err
+		}
+		out := UpdateProfileOut{OnboardingNeeded: got.OnboardingNeeded, Learner: learnerOut(got.Learner)}
+		text := "Profile saved."
+		if got.OnboardingNeeded {
+			text += " Still needed for onboarding: level and goal."
+		}
+		return text, out, nil
+	})
+	addTool(reg, &mcp.Tool{
 		Name:        "search_words",
 		Title:       "Search learned words",
 		Description: "Check whether the learner already knows a word. Accepts Japanese (kanji or kana), romaji, or English.",
@@ -645,7 +720,7 @@ func addLessonTools(reg *registry, l *app.Lessons) {
 			return "", EndOut{}, err
 		}
 		e, err := l.End(ctx, id, app.EndInput{SessionID: in.SessionID, Summary: trim(in.Summary), Minutes: in.Minutes, Mode: in.Mode,
-			NewWords: toWords(in.NewWords), Reviews: toReviews(in.Reviews), Mistakes: toMistakes(in.Mistakes), NextPlan: trim(in.NextPlan), GoodSentences: trimAll(in.GoodSentences),
+			NewWords: toWords(in.NewWords), Reviews: toReviews(in.Reviews), Mistakes: toMistakes(in.Mistakes), Profile: profilePatch(in.ProfileUpdates), NextPlan: trim(in.NextPlan), GoodSentences: trimAll(in.GoodSentences),
 			LongestJPStretchMin: in.LongestJapaneseStretchMin, EnglishSwitches: in.EnglishSwitches})
 		if err != nil {
 			return "", EndOut{}, err
@@ -664,16 +739,12 @@ func startOut(b app.Bundle) StartOut {
 	l := b.Learner
 	out := StartOut{
 		SessionID: b.SessionID.String(), Resumed: b.Resumed, OnboardingNeeded: b.OnboardingNeeded,
-		Today: TodayOut{LocalDate: b.Today.Date.String(), Weekday: b.Today.Weekday, LocalTime: b.Today.Time, Timezone: b.Today.Zone},
-		Learner: LearnerOut{Name: l.Name, Level: l.Level, Goal: l.Goal, Romaji: l.Romaji, NativeLanguage: l.NativeLanguage,
-			Interests: orEmpty(l.Interests), TeachingNotes: l.TeachingNotes, TranscriptionQuirks: orEmpty(l.Quirks)},
+		Today:         TodayOut{LocalDate: b.Today.Date.String(), Weekday: b.Today.Weekday, LocalTime: b.Today.Time, Timezone: b.Today.Zone},
+		Learner:       learnerOut(l),
 		Streak:        StreakOut{Current: b.Streak.Current, Longest: b.Streak.Longest, PracticedToday: b.Streak.PracticedToday},
 		Reviews:       ReviewsOut{DueTotal: b.Reviews.DueTotal, Items: []ReviewItemOut{}},
 		FocusMistakes: []FocusMistakeOut{}, KnownPatternKeys: orEmpty(b.KnownPatternKeys),
 		Stats: StatsOut{WordsTotal: b.Stats.WordsTotal, WordsMature: b.Stats.WordsMature, SessionsTotal: b.Stats.SessionsTotal, MinutesLast7d: b.Stats.MinutesLast7d},
-	}
-	if l.GoalDeadline != (domain.Date{}) {
-		out.Learner.GoalDeadline, out.Learner.DaysLeft = l.GoalDeadline.String(), &l.DaysLeft
 	}
 	if s := b.LastSession; s != nil {
 		ls := &LastSessionOut{Date: s.Date.String(), DaysAgo: s.DaysAgo, Summary: s.Summary, NextPlan: s.NextPlan, GoodSentences: orEmpty(s.GoodSentences)}

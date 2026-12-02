@@ -716,3 +716,35 @@ func (t *tx) PatternKeys(ctx context.Context, userID uuid.UUID, limit int) ([]st
 	}
 	return out, nil
 }
+
+func (t *tx) SaveProfile(ctx context.Context, p store.Profile, _ time.Time) error {
+	if err := t.check(ctx); err != nil {
+		return err
+	}
+	if store.HasNUL(append(append([]string{p.Level, p.Goal, p.TeachingNotes, p.NativeLanguage}, p.Interests...), p.Quirks...)...) {
+		return t.fail(store.ErrInvalidText)
+	}
+	if _, ok := t.data.profiles[p.UserID]; !ok {
+		return t.fail(store.ErrNotFound)
+	}
+	p.Interests, p.Quirks = slices.Clone(p.Interests), slices.Clone(p.Quirks)
+	p.OnboardedAt = micro(p.OnboardedAt)
+	t.data.profiles[p.UserID] = p
+	return nil
+}
+
+func (t *tx) UpdateUser(ctx context.Context, u store.User) error {
+	if err := t.check(ctx); err != nil {
+		return err
+	}
+	if store.HasNUL(u.DisplayName, u.Timezone) {
+		return t.fail(store.ErrInvalidText)
+	}
+	old, ok := t.data.users[u.ID]
+	if !ok {
+		return t.fail(store.ErrNotFound)
+	}
+	old.DisplayName, old.Timezone = u.DisplayName, u.Timezone
+	t.data.users[u.ID] = old
+	return nil
+}

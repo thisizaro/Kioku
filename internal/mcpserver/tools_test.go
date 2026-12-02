@@ -99,7 +99,7 @@ func TestToolList(t *testing.T) {
 			t.Errorf("%s: not marked non-destructive", tool.Name)
 		}
 	}
-	if strings.Join(names, ",") != "add_words,end_session,log_mistakes,ping,record_reviews,search_words,start_session" {
+	if strings.Join(names, ",") != "add_words,end_session,log_mistakes,ping,record_reviews,search_words,start_session,update_profile" {
 		t.Errorf("tools %v", names)
 	}
 }
@@ -204,6 +204,12 @@ func TestToolInputLimits(t *testing.T) {
 		{"end_session", map[string]any{"summary": "a", "reviews": []any{map[string]any{"word": "a", "result": "easy"}}}, false},
 		{"end_session", map[string]any{"summary": "   "}, false},
 		{"search_words", map[string]any{"query": "   "}, false},
+		{"update_profile", map[string]any{"level": "beginner", "goal": "basic conversation", "timezone": "Asia/Kolkata"}, true},
+		{"update_profile", map[string]any{"level": "expert"}, false},
+		{"update_profile", map[string]any{"timezone": "Mars/Olympus"}, false},
+		{"update_profile", map[string]any{"review_cap_voice": 31}, false},
+		{"end_session", map[string]any{"summary": "a", "profile_updates": map[string]any{"interests_add": []string{"Naruto"}}}, true},
+		{"end_session", map[string]any{"summary": "a", "profile_updates": map[string]any{"goal_deadline": "soon"}}, false},
 	} {
 		_, text := callTool(t, cs, c.tool, c.args)
 		failed := strings.Contains(text, "must") || strings.Contains(text, "invalid") || strings.Contains(text, "validating") || strings.Contains(text, "no such")
