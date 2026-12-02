@@ -36,6 +36,26 @@ Steps only the maintainer can do, and questions an agent parked instead of decid
 4. **Decide whether and how to push.** You named github.com/thisizaro/Kioku for pushes, but AGENTS.md rule 4 and guard-bash.sh forbid agent pushes, and the repository is public while the setup guide recommends private. Commits carry your Gmail address and the PRD has personal details. Recommendation: make it private (`gh repo edit thisizaro/Kioku --visibility private --accept-visibility-change-consequences`), then `git remote add origin https://github.com/thisizaro/Kioku.git` and `git push -u origin main m0-spike`. Verify: the branches show on GitHub.
 5. **Check `/healthz` on Cloud Run when deploying.** Cloud Run documents that some paths ending in `z` are reserved and recommends avoiding them (https://docs.cloud.google.com/run/docs/known-issues). Whether `/healthz` is affected is unproven. Decide on DEC-0025, which recommends `/health` and `/ready`. The container itself answers `/healthz` correctly.
 6. **Remove the overnight wake-up** when finished, from Windows PowerShell: `Unregister-ScheduledTask -TaskName KiokuOvernight -Confirm:$false`. Verify: `Get-ScheduledTask KiokuOvernight` finds nothing.
+7. **[M1, T1.11] Deploy M1 and run the acceptance scripts.** Not run by the agent. After item 1 works, on the `m1-core-memory` branch:
+
+   ```bash
+   # Neon: create the project in a US region; keep the POOLED (-pooler host) and DIRECT URLs, both with sslmode=require
+   DATABASE_URL_DIRECT='<direct url>' go run ./cmd/kioku migrate up        # migrations never go through the pooler
+   printf %s '<pooled url>'             | gcloud secrets create kioku-database-url --data-file=-
+   printf %s "$(openssl rand -hex 32)"  | gcloud secrets create kioku-token-pepper --data-file=-   # keep it: changing it disables every token
+   # grant the service account access to both secrets as in item 1, then:
+   gcloud run deploy kioku --source . --region $REGION --allow-unauthenticated \
+     --service-account $SA@$PROJECT_ID.iam.gserviceaccount.com \
+     --set-secrets DATABASE_URL=kioku-database-url:latest,TOKEN_PEPPER=kioku-token-pepper:latest \
+     --set-env-vars KIOKU_ENV=production,ALLOWED_HOSTS=<service host>,PUBLIC_BASE_URL=https://<service host> \
+     --max-instances 3 --memory 256Mi --timeout 60s --cpu-boost
+   # create yourself with the same pepper and the direct URL; the connector URL is printed once
+   DATABASE_URL='<direct url>' TOKEN_PEPPER='<the pepper>' PUBLIC_BASE_URL=https://<service host> \
+     go run ./cmd/kioku user create --name "Aranya" --tz Asia/Kolkata
+   ```
+
+   Then in Claude: replace the spike connector with the printed URL, set every Kioku tool to Always allow, and run acceptance scripts A1 to A4 and A6 (ARCHITECTURE 16.5). Record each under "Acceptance runs". Verify first that `https://<host>/readyz` answers `{"ok":true}` (or the renamed path, see DEC-0025).
+8. **[M1] Decide the open questions in DEC-0036 and DEC-0038**: whether practice just after midnight should count for the new day, and whether the lesson-start text budget suits you.
 
 ## Overnight report
 
