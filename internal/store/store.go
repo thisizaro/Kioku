@@ -240,6 +240,7 @@ type ReviewLog struct {
 type AnsweredReview struct {
 	Word, Answer, Result string
 	ReviewedAt           time.Time
+	SessionID            uuid.UUID // the lesson it was graded in
 }
 
 // HasNUL reports whether any of the strings holds a NUL character.

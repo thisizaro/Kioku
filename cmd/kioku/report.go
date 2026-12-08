@@ -67,9 +67,10 @@ func writeReport(ctx context.Context, db store.DB, now time.Time, days int, out 
 		fmt.Fprintf(&b, "  minutes:                %d\n", r.Minutes)
 		fmt.Fprintf(&b, "  words added:            %d\n", r.WordsAdded)
 		fmt.Fprintf(&b, "  reviews:                %d\n", r.Reviews)
+		fmt.Fprintf(&b, "  answers given:          %d of %d reviews\n", r.Answered, r.Reviews)
 		fmt.Fprintf(&b, "  open mistake patterns:  %d\n", r.OpenMistakes)
 		if len(r.Answers) > 0 {
-			b.WriteString("  answers to check, newest first:\n")
+			b.WriteString("  answers to check, spread across lessons:\n")
 			for _, a := range r.Answers {
 				fmt.Fprintf(&b, "    %s: %s (%s)\n", a.Word, a.Answer, a.Result)
 			}

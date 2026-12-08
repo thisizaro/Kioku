@@ -1298,6 +1298,9 @@ func tallies(t *testing.T, db store.DB) {
 			ans[1].Word != "二" || ans[1].Answer != "答え二" || ans[1].Result != "recalled_with_hint" {
 			t.Errorf("answered reviews %+v %v", ans, err)
 		}
+		if ans[0].SessionID == uuid.Nil {
+			t.Errorf("answered review lacks its session: %+v", ans[0])
+		}
 		if one, err := tx.AnsweredReviews(ctx, u.ID, at, 1); err != nil || len(one) != 1 || one[0].Word != "三" {
 			t.Errorf("answered reviews limit 1: %+v %v", one, err)
 		}

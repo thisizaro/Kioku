@@ -18,6 +18,7 @@ func reportSuite(t *testing.T, open func(*testing.T) store.DB) {
 		"tally":    reportTally,
 		"one day":  reportOneDay,
 		"answers":  reportAnswers,
+		"spread":   reportSpread,
 		"no users": reportNoUsers,
 	} {
 		t.Run(name, func(t *testing.T) { f(t, open(t)) })
@@ -135,5 +136,66 @@ func reportNoUsers(t *testing.T, db store.DB) {
 	got, err := WeeklyReport(context.Background(), db, time.Now(), 7)
 	if err != nil || len(got) != 0 {
 		t.Errorf("%+v %v", got, err)
+	}
+}
+
+// Five answers from one long lesson would say nothing about the others. The sample takes the
+// newest answer of each lesson first (newest lessons first), then fills up newest-first, and the
+// report counts how many reviews carried an answer at all.
+func reportSpread(t *testing.T, db store.DB) {
+	ctx := context.Background()
+	l, clk, u := seededLearner(t, db)
+	words := []string{"一", "二", "三", "四", "五", "六", "七", "八"}
+	var in []WordInput
+	for _, w := range words {
+		in = append(in, WordInput{Word: w, Reading: "いち", Meaning: "m"})
+	}
+	clk.set("2026-12-01T19:00:00")
+	if _, err := l.Words.Add(ctx, u.ID, "", in); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Sessions.End(ctx, u.ID, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	// Three lessons: A has four answered reviews, B two, C one answered and one without an answer.
+	for _, r := range []struct {
+		at, word string
+		answered bool
+		endAfter bool
+	}{
+		{"2026-12-03T10:00:00", "一", true, false}, {"2026-12-03T10:05:00", "二", true, false},
+		{"2026-12-03T10:10:00", "三", true, false}, {"2026-12-03T10:15:00", "四", true, true},
+		{"2026-12-04T10:00:00", "五", true, false}, {"2026-12-04T10:05:00", "六", true, true},
+		{"2026-12-05T10:00:00", "七", true, false}, {"2026-12-05T10:05:00", "八", false, true},
+	} {
+		clk.set(r.at)
+		answer := ""
+		if r.answered {
+			answer = "答え" + r.word
+		}
+		if _, err := l.Reviews.Record(ctx, u.ID, "", []ReviewInput{{Word: r.word, Result: "recalled", Answer: answer}}); err != nil {
+			t.Fatal(err)
+		}
+		if r.endAfter {
+			if _, err := l.Sessions.End(ctx, u.ID, "", nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	clk.set("2026-12-09T20:00:00")
+	got, err := WeeklyReport(ctx, db, clk.Now(), 7)
+	if err != nil || len(got) != 1 {
+		t.Fatalf("%v %v", got, err)
+	}
+	var words5 []string
+	for _, a := range got[0].Answers {
+		words5 = append(words5, a.Word)
+	}
+	// Newest of C, B and A first, then the newest of what is left: 五 and 三.
+	if want := []string{"七", "六", "四", "五", "三"}; !slices.Equal(words5, want) {
+		t.Errorf("sample %v, want %v", words5, want)
+	}
+	if got[0].Reviews != 10 || got[0].Answered != 7 { // 2 reviews come from seededLearner
+		t.Errorf("reviews %d answered %d, want 10 and 7", got[0].Reviews, got[0].Answered)
 	}
 }

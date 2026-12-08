@@ -912,7 +912,7 @@ func (t *tx) AnsweredReviews(ctx context.Context, userID uuid.UUID, since time.T
 	})
 	var out []store.AnsweredReview
 	for _, l := range logs[:min(limit, len(logs))] {
-		out = append(out, store.AnsweredReview{Word: t.data.words[t.data.cards[l.CardID].WordID].Surface, Answer: l.Answer, Result: l.Result, ReviewedAt: l.ReviewedAt})
+		out = append(out, store.AnsweredReview{Word: t.data.words[t.data.cards[l.CardID].WordID].Surface, Answer: l.Answer, Result: l.Result, ReviewedAt: l.ReviewedAt, SessionID: l.SessionID})
 	}
 	return out, nil
 }

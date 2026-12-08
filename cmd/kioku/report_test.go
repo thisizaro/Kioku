@@ -186,9 +186,12 @@ func TestReportShowsAnswers(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := out.String()
-	want := "  answers to check, newest first:\n    便利: べんり (failed)\n    探す: さがす (recalled)\n"
+	want := "  answers to check, spread across lessons:\n    便利: べんり (failed)\n    探す: さがす (recalled)\n"
 	if !strings.Contains(got, want) {
 		t.Errorf("report lacks %q:\n%s", want, got)
+	}
+	if !strings.Contains(got, "  answers given:          2 of 3 reviews\n") {
+		t.Errorf("report lacks the answer coverage line:\n%s", got)
 	}
 	if strings.Contains(got, "毎日") {
 		t.Errorf("a review without an answer is listed:\n%s", got)

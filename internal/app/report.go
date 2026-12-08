@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/thisizaro/kioku/internal/domain"
 	"github.com/thisizaro/kioku/internal/store"
 )
@@ -21,12 +23,17 @@ type UserReport struct {
 	Minutes      int
 	WordsAdded   int
 	Reviews      int
+	Answered     int // of those, how many kept the learner's answer
 	OpenMistakes int
-	Answers      []ReportAnswer // newest first, up to maxReportAnswers
+	Answers      []ReportAnswer // spread across lessons, up to maxReportAnswers; see sampleAnswers
 }
 
 // maxReportAnswers is how many graded answers the report shows to check against the grades.
-const maxReportAnswers = 5
+// answerPool is how many of the newest answered reviews the sample is picked from.
+const (
+	maxReportAnswers = 5
+	answerPool       = 500
+)
 
 // ReportAnswer is a review with the learner's answer, so the learner can check the grade.
 type ReportAnswer struct{ Word, Answer, Result string }
@@ -85,7 +92,7 @@ func reportUser(ctx context.Context, tx store.Tx, u store.User, now time.Time, d
 	if err != nil {
 		return UserReport{}, err
 	}
-	r.Reviews = reviews.Count
+	r.Reviews, r.Answered = reviews.Count, reviews.Answered
 	words, err := tx.WordTally(ctx, u.ID, since, 0)
 	if err != nil {
 		return UserReport{}, err
@@ -94,12 +101,29 @@ func reportUser(ctx context.Context, tx store.Tx, u store.User, now time.Time, d
 	if r.OpenMistakes, _, err = tx.MistakeTally(ctx, u.ID, since); err != nil {
 		return UserReport{}, err
 	}
-	answered, err := tx.AnsweredReviews(ctx, u.ID, since, maxReportAnswers)
+	answered, err := tx.AnsweredReviews(ctx, u.ID, since, answerPool)
 	if err != nil {
 		return UserReport{}, err
 	}
-	for _, a := range answered {
+	for _, a := range sampleAnswers(answered, maxReportAnswers) {
 		r.Answers = append(r.Answers, ReportAnswer{Word: a.Word, Answer: a.Answer, Result: a.Result})
 	}
 	return r, nil
+}
+
+// sampleAnswers picks up to n reviews from newest-first input so that one long lesson cannot
+// fill the sample: the newest review of each lesson first (newest lessons first), then the
+// newest of the rest. It is deterministic for a given input.
+func sampleAnswers(newestFirst []store.AnsweredReview, n int) []store.AnsweredReview {
+	var out, rest []store.AnsweredReview
+	seen := map[uuid.UUID]bool{}
+	for _, a := range newestFirst {
+		if len(out) < n && !seen[a.SessionID] {
+			seen[a.SessionID] = true
+			out = append(out, a)
+		} else {
+			rest = append(rest, a)
+		}
+	}
+	return append(out, rest[:min(n-len(out), len(rest))]...)
 }

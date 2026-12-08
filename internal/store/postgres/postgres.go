@@ -867,7 +867,7 @@ func (t tx) ReviewTally(ctx context.Context, userID uuid.UUID, since time.Time) 
 }
 
 func (t tx) AnsweredReviews(ctx context.Context, userID uuid.UUID, since time.Time, limit int) ([]store.AnsweredReview, error) {
-	rows, err := t.Query(ctx, `SELECT w.surface, r.answer, r.result, r.reviewed_at
+	rows, err := t.Query(ctx, `SELECT w.surface, r.answer, r.result, r.reviewed_at, r.session_id
 		FROM review_logs r JOIN cards c ON c.id = r.card_id JOIN words w ON w.id = c.word_id
 		WHERE r.user_id = $1 AND r.reviewed_at >= $2 AND r.answer IS NOT NULL
 		ORDER BY r.reviewed_at DESC, r.id LIMIT $3`, userID, since, limit)
@@ -876,7 +876,7 @@ func (t tx) AnsweredReviews(ctx context.Context, userID uuid.UUID, since time.Ti
 	}
 	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (store.AnsweredReview, error) {
 		var a store.AnsweredReview
-		err := r.Scan(&a.Word, &a.Answer, &a.Result, &a.ReviewedAt)
+		err := r.Scan(&a.Word, &a.Answer, &a.Result, &a.ReviewedAt, &a.SessionID)
 		a.ReviewedAt = a.ReviewedAt.UTC()
 		return a, err
 	})
