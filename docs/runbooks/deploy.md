@@ -12,16 +12,19 @@ Know this first:
 
 1. Install Docker Desktop and Tailscale, sign in to Tailscale, and in the Tailscale admin console turn on MagicDNS and HTTPS certificates (https://tailscale.com/kb/1223/funnel lists both as prerequisites). Find your machine's name with `tailscale status`. Your address is `https://<machine>.<tailnet>.ts.net`.
 
-2. Create `.env` next to `compose.yaml` (git ignores it) with these four lines. Generate each secret with `openssl rand -hex 32`. Keep a copy of `TOKEN_PEPPER` in your password manager: if it changes, every token stops working.
+2. Create `.env` next to `compose.yaml` (git ignores it) with these lines. Generate each secret with `openssl rand -hex 32`; on Windows run that in WSL or Git Bash, since PowerShell has no `openssl`.
 
    ```sh
    TOKEN_PEPPER=<64 hex characters>
    SESSION_SECRET=<64 hex characters>
+   POSTGRES_PASSWORD=<64 hex characters>
    PUBLIC_BASE_URL=https://<machine>.<tailnet>.ts.net
    ALLOWED_HOSTS=<machine>.<tailnet>.ts.net,localhost
    ```
 
-3. Start Kioku. This builds the image, starts Postgres, applies the migrations and starts the server on `127.0.0.1:8080`. Docker starts it again whenever Docker itself starts.
+   `.env` holds your secrets in plain text. On Linux or macOS run `chmod 600 .env`; keep it out of cloud-synced folders. Copy `TOKEN_PEPPER` into your password manager before you create your user: if it changes, every token stops working. Set `POSTGRES_PASSWORD` before the first start; the database keeps the password it was created with.
+
+3. Start Kioku. This builds the image, starts Postgres, applies the migrations and starts the server on `127.0.0.1:8080` (stop `make run` first if it uses that port). Docker starts Kioku again whenever Docker starts, so set Docker Desktop to start when you sign in.
 
    ```sh
    docker compose up -d --build --wait
@@ -48,7 +51,26 @@ Know this first:
 
 6. Add the connector URL in Claude: [connect-claude.md](connect-claude.md). Open the dashboard at `https://<machine>.<tailnet>.ts.net/app` (or `http://localhost:8080/app` on the same computer) and sign in with the dashboard token.
 
-Update to a new version with `git pull`, then `docker compose up -d --build --wait`; migrations run first. Stop with `docker compose down`; your data stays in the `kioku-data` volume (`down -v` deletes it). Back up with [backup-restore.md](backup-restore.md).
+Stop with `docker compose down`; your data stays in the `kioku-data` volume (`down -v` deletes it).
+
+**Back up before every update.** Migrations only go forward, so take a database dump first:
+
+```sh
+docker compose exec -T db pg_dump -U kioku -d kioku --format=custom > kioku-backup.dump
+git pull
+docker compose up -d --build --wait      # migrations run first
+```
+
+To restore a dump into an empty database (this deletes the current data):
+
+```sh
+docker compose down -v
+docker compose up -d --wait db
+docker compose exec -T db pg_restore -U kioku -d kioku --no-owner < kioku-backup.dump
+docker compose up -d --build --wait
+```
+
+For a readable per-learner copy, see the export in [backup-restore.md](backup-restore.md).
 
 Fallback without a Tailscale account: a Cloudflare quick tunnel (`cloudflared tunnel --url http://localhost:8080`) needs no account, but its address changes every time it starts, so you would add the connector again each time (https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/trycloudflare/).
 
