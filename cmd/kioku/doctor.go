@@ -55,6 +55,10 @@ func doctor(ctx context.Context, args []string, getenv func(string) string, out 
 	switch u, perr := url.Parse(cfg.PublicBaseURL); {
 	case err != nil && getenv("PUBLIC_BASE_URL") == "":
 		report(false, "public address", "PUBLIC_BASE_URL is not set", "set PUBLIC_BASE_URL to your https address, such as https://kioku.example.com")
+	case err != nil && !strings.Contains(err.Error(), "PUBLIC_BASE_URL"):
+		// The settings did not load for another reason, so cfg may be partial; judging the address
+		// from it would print a misleading problem.
+		fmt.Fprintf(&b, "skipped  public address: skipped: fix the configuration first\n")
 	case perr != nil || u.Scheme != "https":
 		report(false, "public address", "PUBLIC_BASE_URL is not an https address", "set PUBLIC_BASE_URL to the https address Claude will use; Claude refuses plain http")
 	case !slices.Contains(cfg.AllowedHosts, u.Hostname()):
