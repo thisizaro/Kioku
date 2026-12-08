@@ -57,7 +57,7 @@ func TestMigrateUpDownUp(t *testing.T) {
 	for _, step := range []struct {
 		cmd  string
 		want int
-	}{{"up", 11}, {"up", 11}, {"down", 11}, {"down", 9}, {"down", 7}, {"down", 7}, {"down", 0}, {"up", 11}} {
+	}{{"up", 11}, {"up", 11}, {"down", 11}, {"down", 11}, {"down", 9}, {"down", 7}, {"down", 7}, {"down", 0}, {"up", 11}} {
 		if err := Migrate(context.Background(), url, step.cmd, WithSchema(schema)); err != nil {
 			t.Fatalf("%s: %v", step.cmd, err)
 		}
@@ -140,7 +140,7 @@ func TestConcurrentMigrationsAllSucceed(t *testing.T) {
 func TestStatusDoesNotWrite(t *testing.T) {
 	url, schema := pgtest.Schema(t)
 	current, target, err := Version(context.Background(), url, WithSchema(schema))
-	if err != nil || current != 0 || target != 5 {
+	if err != nil || current != 0 || target != 6 {
 		t.Errorf("%d %d %v", current, target, err)
 	}
 	conn, err := pgx.Connect(context.Background(), url)

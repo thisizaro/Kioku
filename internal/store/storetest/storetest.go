@@ -1264,7 +1264,8 @@ func tallies(t *testing.T, db store.DB) {
 				return err
 			}
 			return tx.CreateReviewLog(ctx, store.ReviewLog{ID: uuid.New(), UserID: u.ID, CardID: c.ID, SessionID: s2.ID,
-				Result: results[i], Mode: "production", Rating: 3, ReviewedAt: at.Add(time.Duration(i) * time.Hour), Due: at})
+				Result: results[i], Mode: "production", Rating: 3, ReviewedAt: at.Add(time.Duration(i) * time.Hour), Due: at,
+				Answer: []string{"", "答え二", "答え三"}[i]})
 		})
 	}
 	inTx(t, db, func(ctx context.Context, tx store.Tx) error {
@@ -1290,6 +1291,21 @@ func tallies(t *testing.T, db store.DB) {
 		r, err := tx.ReviewTally(ctx, u.ID, at.Add(time.Hour))
 		if err != nil || r != (store.ReviewTally{Count: 2, Recalled: 0, Hinted: 1}) {
 			t.Errorf("reviews %+v %v", r, err)
+		}
+		// Only reviews with an answer, newest first, from since on, at most limit.
+		ans, err := tx.AnsweredReviews(ctx, u.ID, at, 5)
+		if err != nil || len(ans) != 2 || ans[0].Word != "三" || ans[0].Answer != "答え三" || ans[0].Result != "failed" ||
+			ans[1].Word != "二" || ans[1].Answer != "答え二" || ans[1].Result != "recalled_with_hint" {
+			t.Errorf("answered reviews %+v %v", ans, err)
+		}
+		if one, err := tx.AnsweredReviews(ctx, u.ID, at, 1); err != nil || len(one) != 1 || one[0].Word != "三" {
+			t.Errorf("answered reviews limit 1: %+v %v", one, err)
+		}
+		if late, err := tx.AnsweredReviews(ctx, u.ID, at.Add(2*time.Hour), 5); err != nil || len(late) != 1 || late[0].Word != "三" {
+			t.Errorf("answered reviews since: %+v %v", late, err)
+		}
+		if other, err := tx.AnsweredReviews(ctx, uuid.New(), at, 5); err != nil || len(other) != 0 {
+			t.Errorf("answered reviews of another user: %+v %v", other, err)
 		}
 		w, err := tx.WordTally(ctx, u.ID, at.Add(time.Hour), 21)
 		if err != nil || w != (store.WordTally{Total: 3, AddedSince: 2, Mature: 1, Learning: 2}) {

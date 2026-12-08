@@ -422,9 +422,9 @@ func (t tx) UpdateCard(ctx context.Context, c store.Card) error {
 
 func (t tx) CreateReviewLog(ctx context.Context, l store.ReviewLog) error {
 	_, err := t.Exec(ctx, `INSERT INTO review_logs (id, user_id, card_id, session_id, result, mode, rating, note,
-			reviewed_at, state, due, stability, difficulty, scheduled_days, remaining_steps)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
-		l.ID, l.UserID, l.CardID, nullUUID(l.SessionID), l.Result, l.Mode, l.Rating, nullStr(l.Note), l.ReviewedAt,
+			answer, reviewed_at, state, due, stability, difficulty, scheduled_days, remaining_steps)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
+		l.ID, l.UserID, l.CardID, nullUUID(l.SessionID), l.Result, l.Mode, l.Rating, nullStr(l.Note), nullStr(l.Answer), l.ReviewedAt,
 		l.State, l.Due, l.Stability, l.Difficulty, l.ScheduledDays, l.RemainingSteps)
 	return wrap("record review", err)
 }
@@ -864,6 +864,23 @@ func (t tx) ReviewTally(ctx context.Context, userID uuid.UUID, since time.Time) 
 			count(*) FILTER (WHERE result = 'recalled_with_hint')
 		FROM review_logs WHERE user_id = $1 AND reviewed_at >= $2`, userID, since).Scan(&r.Count, &r.Recalled, &r.Hinted)
 	return r, wrap("review tally", err)
+}
+
+func (t tx) AnsweredReviews(ctx context.Context, userID uuid.UUID, since time.Time, limit int) ([]store.AnsweredReview, error) {
+	rows, err := t.Query(ctx, `SELECT w.surface, r.answer, r.result, r.reviewed_at
+		FROM review_logs r JOIN cards c ON c.id = r.card_id JOIN words w ON w.id = c.word_id
+		WHERE r.user_id = $1 AND r.reviewed_at >= $2 AND r.answer IS NOT NULL
+		ORDER BY r.reviewed_at DESC, r.id LIMIT $3`, userID, since, limit)
+	if err != nil {
+		return nil, wrap("answered reviews", err)
+	}
+	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (store.AnsweredReview, error) {
+		var a store.AnsweredReview
+		err := r.Scan(&a.Word, &a.Answer, &a.Result, &a.ReviewedAt)
+		a.ReviewedAt = a.ReviewedAt.UTC()
+		return a, err
+	})
+	return out, wrap("answered reviews", err)
 }
 
 func (t tx) SessionActivity(ctx context.Context, sessionID uuid.UUID) (store.SessionActivity, error) {

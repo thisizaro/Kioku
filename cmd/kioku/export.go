@@ -336,6 +336,7 @@ type exportReview struct {
 	Mode           string  `json:"mode"`
 	Rating         int     `json:"rating"`
 	Note           string  `json:"note"`
+	Answer         string  `json:"answer"`
 	ReviewedAt     *string `json:"reviewed_at"`
 	State          int8    `json:"state"`
 	Due            *string `json:"due"`
@@ -347,7 +348,7 @@ type exportReview struct {
 
 func reviewOut(l store.ReviewLog) exportReview {
 	return exportReview{ID: l.ID.String(), CardID: l.CardID.String(), SessionID: id(l.SessionID), Result: l.Result, Mode: l.Mode,
-		Rating: l.Rating, Note: l.Note, ReviewedAt: stamp(l.ReviewedAt), State: l.State, Due: stamp(l.Due), Stability: l.Stability,
+		Rating: l.Rating, Note: l.Note, Answer: l.Answer, ReviewedAt: stamp(l.ReviewedAt), State: l.State, Due: stamp(l.Due), Stability: l.Stability,
 		Difficulty: l.Difficulty, ScheduledDays: l.ScheduledDays, RemainingSteps: l.RemainingSteps}
 }
 

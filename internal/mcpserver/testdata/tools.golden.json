@@ -397,6 +397,10 @@
           "description": "graded reviews, up to 30",
           "items": {
             "properties": {
+              "answer": {
+                "description": "what the learner actually said or wrote, verbatim, up to 200 chars; the evidence for your grade, which the learner can check later",
+                "type": "string"
+              },
               "mode": {
                 "description": "production (default) = you asked how to say it; woven = learner used it unprompted in conversation; recognition_voice = asked the meaning, voice mode only",
                 "type": "string"
@@ -1045,6 +1049,10 @@
           "description": "1 to 30 reviews",
           "items": {
             "properties": {
+              "answer": {
+                "description": "what the learner actually said or wrote, verbatim, up to 200 chars; the evidence for your grade, which the learner can check later",
+                "type": "string"
+              },
               "mode": {
                 "description": "production (default) = you asked how to say it; woven = learner used it unprompted in conversation; recognition_voice = asked the meaning, voice mode only",
                 "type": "string"

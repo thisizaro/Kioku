@@ -894,6 +894,26 @@ func (t *tx) ReviewTally(ctx context.Context, userID uuid.UUID, since time.Time)
 	return r, nil
 }
 
+func (t *tx) AnsweredReviews(ctx context.Context, userID uuid.UUID, since time.Time, limit int) ([]store.AnsweredReview, error) {
+	if err := t.check(ctx); err != nil {
+		return nil, err
+	}
+	var logs []store.ReviewLog
+	for _, l := range t.data.logs {
+		if l.UserID == userID && l.Answer != "" && !l.ReviewedAt.Before(since) {
+			logs = append(logs, l)
+		}
+	}
+	slices.SortFunc(logs, func(a, b store.ReviewLog) int {
+		return cmp.Or(b.ReviewedAt.Compare(a.ReviewedAt), strings.Compare(a.ID.String(), b.ID.String()))
+	})
+	var out []store.AnsweredReview
+	for _, l := range logs[:min(limit, len(logs))] {
+		out = append(out, store.AnsweredReview{Word: t.data.words[t.data.cards[l.CardID].WordID].Surface, Answer: l.Answer, Result: l.Result, ReviewedAt: l.ReviewedAt})
+	}
+	return out, nil
+}
+
 func (t *tx) SessionActivity(ctx context.Context, sessionID uuid.UUID) (store.SessionActivity, error) {
 	if err := t.check(ctx); err != nil {
 		return store.SessionActivity{}, err

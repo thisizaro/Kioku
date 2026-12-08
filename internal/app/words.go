@@ -215,6 +215,7 @@ func isLatin(s string) bool {
 // ReviewInput is one review Claude graded.
 type ReviewInput struct {
 	Word, Result, Mode, Note string
+	Answer                   string // what the learner said, as evidence for the grade
 }
 
 // ReviewDone is a review that changed the schedule.
@@ -289,6 +290,9 @@ func (r *Reviews) RecordIn(ctx context.Context, tx store.Tx, user store.User, se
 		if store.HasNUL(in.Note) {
 			return Recorded{}, &domain.KiokuError{Field: fmt.Sprintf("reviews[%d].note", i), Message: "contains a NUL character"}
 		}
+		if store.HasNUL(in.Answer) {
+			return Recorded{}, &domain.KiokuError{Field: fmt.Sprintf("reviews[%d].answer", i), Message: "contains a NUL character"}
+		}
 		if norm == "" || store.HasNUL(in.Word) {
 			return Recorded{}, &domain.KiokuError{Field: fmt.Sprintf("reviews[%d].word", i), Message: "must be a word, not only punctuation"}
 		}
@@ -329,7 +333,7 @@ func (r *Reviews) RecordIn(ctx context.Context, tx store.Tx, user store.User, se
 			}
 			return tx.CreateReviewLog(ctx, store.ReviewLog{
 				ID: uuid.New(), UserID: user.ID, CardID: card.ID, SessionID: ses.ID, Result: it.in.Result, Mode: it.in.Mode,
-				Rating: int(log.Rating), Note: it.in.Note, ReviewedAt: now, State: int8(next.State), Due: next.Due,
+				Rating: int(log.Rating), Note: it.in.Note, Answer: it.in.Answer, ReviewedAt: now, State: int8(next.State), Due: next.Due,
 				Stability: next.Stability, Difficulty: next.Difficulty, ScheduledDays: next.ScheduledDays,
 				RemainingSteps: next.RemainingSteps,
 			})

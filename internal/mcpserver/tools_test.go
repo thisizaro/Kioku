@@ -201,6 +201,8 @@ func TestToolInputLimits(t *testing.T) {
 		{"add_words", map[string]any{"words": []any{map[string]any{"word": "a", "reading": "a", "meaning": "m", "example_ja": "x" + strings.Repeat(" ", 5000)}}}, true},
 		{"record_reviews", map[string]any{"reviews": []any{map[string]any{"word": "a", "result": "failed", "mode": "flashcard"}}}, false},
 		{"record_reviews", map[string]any{"reviews": []any{map[string]any{"word": "a", "result": "failed", "note": long(201)}}}, false},
+		{"record_reviews", map[string]any{"reviews": []any{map[string]any{"word": "a", "result": "failed", "answer": long(201)}}}, false},
+		{"record_reviews", map[string]any{"reviews": []any{map[string]any{"word": "a", "result": "failed", "answer": long(200)}}}, true},
 		{"record_reviews", map[string]any{"reviews": []any{map[string]any{"word": long(41), "result": "failed"}}}, false},
 		{"end_session", map[string]any{"summary": "a", "minutes": 0}, false},
 		{"end_session", map[string]any{"summary": "a", "minutes": 241}, false},
@@ -261,6 +263,8 @@ func TestNULIsAFieldError(t *testing.T) {
 		{"end_session", "new_words[0].meaning", map[string]any{"summary": "a", "new_words": []any{map[string]any{"word": "a", "reading": "a", "meaning": "a\x00b"}}}},
 		{"add_words", "words[0].tags[0]", map[string]any{"words": []any{map[string]any{"word": "a", "reading": "a", "meaning": "m", "tags": []string{"a\x00"}}}}},
 		{"record_reviews", "reviews[0].note", map[string]any{"reviews": []any{map[string]any{"word": "a", "result": "failed", "note": "a\x00"}}}},
+		{"record_reviews", "reviews[0].answer", map[string]any{"reviews": []any{map[string]any{"word": "a", "result": "failed", "answer": "a\x00"}}}},
+		{"end_session", "reviews[0].answer", map[string]any{"summary": "a", "reviews": []any{map[string]any{"word": "a", "result": "failed", "answer": "a\x00"}}}},
 		{"search_words", "query", map[string]any{"query": "a\x00b"}},
 	} {
 		if _, text := callTool(t, cs, c.tool, c.args); !strings.HasPrefix(text, c.field+":") {

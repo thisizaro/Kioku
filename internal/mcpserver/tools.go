@@ -43,6 +43,7 @@ type ReviewIn struct {
 	Result string `json:"result" jsonschema:"recalled = produced it with no help; recalled_with_hint = got it after a hint; failed = could not produce it"`
 	Mode   string `json:"mode,omitempty" jsonschema:"production (default) = you asked how to say it; woven = learner used it unprompted in conversation; recognition_voice = asked the meaning, voice mode only"`
 	Note   string `json:"note,omitempty" jsonschema:"optional, up to 200 chars"`
+	Answer string `json:"answer,omitempty" jsonschema:"what the learner actually said or wrote, verbatim, up to 200 chars; the evidence for your grade, which the learner can check later"`
 }
 
 // MistakeIn is one observation of a recurring error pattern.
@@ -263,7 +264,7 @@ func (r ReviewIn) check(at string) error {
 	if !slices.Contains([]string{"", "production", "woven", "recognition_voice"}, r.Mode) {
 		return bad(at+".mode", "must be production, woven or recognition_voice")
 	}
-	return firstErr(runes(at+".word", r.Word, 1, 40), runes(at+".note", r.Note, 0, 200))
+	return firstErr(runes(at+".word", r.Word, 1, 40), runes(at+".note", r.Note, 0, 200), runes(at+".answer", r.Answer, 0, 200))
 }
 
 func checkWords(field string, words []WordIn, lo int) error {
@@ -689,7 +690,7 @@ func toWords(in []WordIn) []app.WordInput {
 func toReviews(in []ReviewIn) []app.ReviewInput {
 	out := make([]app.ReviewInput, 0, len(in))
 	for _, r := range in {
-		out = append(out, app.ReviewInput{Word: trim(r.Word), Result: r.Result, Mode: r.Mode, Note: trim(r.Note)})
+		out = append(out, app.ReviewInput{Word: trim(r.Word), Result: r.Result, Mode: r.Mode, Note: trim(r.Note), Answer: trim(r.Answer)})
 	}
 	return out
 }

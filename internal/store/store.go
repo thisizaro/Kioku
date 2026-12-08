@@ -225,6 +225,7 @@ type ReviewLog struct {
 	Mode           string
 	Rating         int
 	Note           string
+	Answer         string // the learner's words as Claude heard or read them, the evidence for the grade; may be empty
 	ReviewedAt     time.Time
 	State          int8
 	Due            time.Time
@@ -232,6 +233,12 @@ type ReviewLog struct {
 	Difficulty     float64
 	ScheduledDays  uint64
 	RemainingSteps int
+}
+
+// AnsweredReview is a graded review that kept the learner's answer, with the word it was about.
+type AnsweredReview struct {
+	Word, Answer, Result string
+	ReviewedAt           time.Time
 }
 
 // HasNUL reports whether any of the strings holds a NUL character.
@@ -372,6 +379,8 @@ type Tx interface {
 	// SessionRows returns the user's finished sessions with local dates from..to, oldest first.
 	SessionRows(ctx context.Context, userID uuid.UUID, from, to domain.Date) ([]SessionRow, error)
 	ReviewTally(ctx context.Context, userID uuid.UUID, since time.Time) (ReviewTally, error)
+	// AnsweredReviews returns up to limit reviews since the given time that kept an answer, newest first.
+	AnsweredReviews(ctx context.Context, userID uuid.UUID, since time.Time, limit int) ([]AnsweredReview, error)
 	// SessionActivity counts what the session saved; a session with nothing is all zeros.
 	SessionActivity(ctx context.Context, sessionID uuid.UUID) (SessionActivity, error)
 	WordTally(ctx context.Context, userID uuid.UUID, since time.Time, matureStability float64) (WordTally, error)

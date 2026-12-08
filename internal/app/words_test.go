@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -39,6 +40,7 @@ func wordsSuite(t *testing.T, open func(*testing.T) store.DB) {
 		"add rejects empty":       addRejectsEmpty,
 		"reviews":                 recordReviews,
 		"review rules":            reviewRules,
+		"review answers":          reviewAnswers,
 		"concurrent reviews":      concurrentReviews,
 		"other users are unknown": otherUsers,
 		"search":                  searchWords,
@@ -140,6 +142,25 @@ func recordReviews(t *testing.T, e *wordsEnv) {
 		}
 		return nil
 	})
+}
+
+// The learner's answer is kept with the review as evidence for the grade.
+func reviewAnswers(t *testing.T, e *wordsEnv) {
+	add(t, e, "", sagasu, WordInput{Word: "便利", Reading: "べんり", Meaning: "convenient"})
+	e.clock.add(24 * time.Hour)
+	record(t, e, "", ReviewInput{Word: "探す", Result: "recalled", Answer: "さがす"}, ReviewInput{Word: "便利", Result: "failed"})
+	_ = e.db.InTx(context.Background(), func(ctx context.Context, tx store.Tx) error {
+		got, err := tx.AnsweredReviews(ctx, e.user.ID, ist("2026-12-01T00:00:00"), 5)
+		if err != nil || len(got) != 1 || got[0].Word != sagasu.Word || got[0].Answer != "さがす" || got[0].Result != "recalled" {
+			t.Errorf("answered reviews: %+v %v", got, err)
+		}
+		return nil
+	})
+	_, err := e.reviews.Record(context.Background(), e.user.ID, "", []ReviewInput{{Word: "探す", Result: "recalled", Answer: "a\x00b"}})
+	var k *domain.KiokuError
+	if !errors.As(err, &k) || k.Field != "reviews[0].answer" || !strings.Contains(k.Message, "NUL") {
+		t.Errorf("NUL in answer: %v", err)
+	}
 }
 
 func reviewRules(t *testing.T, e *wordsEnv) {

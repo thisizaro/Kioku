@@ -114,7 +114,7 @@ func (t tx) ExportCards(ctx context.Context, userID uuid.UUID) ([]store.ExportCa
 }
 
 func (t tx) ExportReviewLogs(ctx context.Context, userID uuid.UUID) ([]store.ReviewLog, error) {
-	rows, err := t.Query(ctx, `SELECT id, user_id, card_id, session_id, result, mode, rating, coalesce(note, ''), reviewed_at,
+	rows, err := t.Query(ctx, `SELECT id, user_id, card_id, session_id, result, mode, rating, coalesce(note, ''), coalesce(answer, ''), reviewed_at,
 			state, due, stability, difficulty, scheduled_days, remaining_steps
 		FROM review_logs WHERE user_id = $1 ORDER BY reviewed_at, id`, userID)
 	if err != nil {
@@ -123,7 +123,7 @@ func (t tx) ExportReviewLogs(ctx context.Context, userID uuid.UUID) ([]store.Rev
 	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (store.ReviewLog, error) {
 		var l store.ReviewLog
 		var session *uuid.UUID
-		if err := r.Scan(&l.ID, &l.UserID, &l.CardID, &session, &l.Result, &l.Mode, &l.Rating, &l.Note, &l.ReviewedAt,
+		if err := r.Scan(&l.ID, &l.UserID, &l.CardID, &session, &l.Result, &l.Mode, &l.Rating, &l.Note, &l.Answer, &l.ReviewedAt,
 			&l.State, &l.Due, &l.Stability, &l.Difficulty, &l.ScheduledDays, &l.RemainingSteps); err != nil {
 			return l, err
 		}

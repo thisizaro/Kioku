@@ -122,7 +122,7 @@ func seedLearner(t *testing.T, db store.DB, u store.User) (plans [2]store.Plan, 
 			}
 			if i == 0 {
 				if err := tx.CreateReviewLog(ctx, store.ReviewLog{ID: uuid.New(), UserID: u.ID, CardID: card.ID, SessionID: closed.ID,
-					Result: "recalled", Mode: "production", Rating: 3, Note: "ok", ReviewedAt: at, State: 2, Due: card.Due,
+					Result: "recalled", Mode: "production", Rating: 3, Note: "ok", Answer: "答え", ReviewedAt: at, State: 2, Due: card.Due,
 					Stability: 1.5, ScheduledDays: 1}); err != nil {
 					return err
 				}
@@ -188,7 +188,7 @@ func exportEverything(t *testing.T, db store.DB) {
 		if err != nil {
 			return err
 		}
-		if len(logs) != 1 || logs[0].Note != "ok" || logs[0].SessionID != sessions[0].Session.ID || logs[0].UserID != u.ID || logs[0].Rating != 3 {
+		if len(logs) != 1 || logs[0].Note != "ok" || logs[0].Answer != "答え" || logs[0].SessionID != sessions[0].Session.ID || logs[0].UserID != u.ID || logs[0].Rating != 3 {
 			t.Errorf("review logs %+v", logs)
 		}
 
