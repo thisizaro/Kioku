@@ -50,6 +50,18 @@ The exact schemas are in `internal/mcpserver/testdata/tools.golden.json`.
 - `/app`: the dashboard. Pages: today (`/app`), `/app/words`, `/app/mistakes`, `/app/plan`, `/app/sessions`. Sign in at `/app/login` with the dashboard token.
 - `/healthz`: `{"ok":true}` while the process runs. `/readyz`: `{"ok":true}` once the database answers.
 
+## Use it (free, self-hosted)
+
+Kioku runs on your own computer with Docker and is published to Claude through Tailscale Funnel, at no cost:
+
+```sh
+docker compose up -d --build --wait     # needs a .env with 4 values; see the runbook
+docker compose run --rm kioku user create --name "Your name" --tz Asia/Kolkata
+tailscale funnel --bg 8080
+```
+
+Full steps, including the `.env` values and what to know first (the computer must stay awake): [docs/runbooks/deploy.md](docs/runbooks/deploy.md). Kioku is licensed under [Apache-2.0](LICENSE).
+
 ## Prerequisites
 
 - Go 1.27.4 (`go.mod` declares `go 1.27.2`; the Makefile sets `GOTOOLCHAIN=local`).
@@ -73,7 +85,7 @@ make run                                          # http://localhost:8080
 
 `user create` prints the user id, the connector URL (`http://localhost:8080/mcp/u/<token>`) and the dashboard token, each once. Open http://localhost:8080/app and sign in with the dashboard token. `curl http://localhost:8080/readyz` answers `{"ok":true}` once the database is reachable.
 
-To run the production image on Docker Desktop instead, follow [docs/runbooks/deploy.md](docs/runbooks/deploy.md).
+To run the whole stack in Docker instead, see "Use it" above.
 
 ## Configuration
 

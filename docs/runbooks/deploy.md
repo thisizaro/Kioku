@@ -1,58 +1,72 @@
 # Deploy
 
-Two ways to run Kioku: on your machine with Docker Desktop (now), and on Cloud Run with Neon (later). Run every command from the repository root.
+Kioku is free to run: your own computer runs the server and its database with Docker, and Tailscale Funnel gives it the public https address Claude needs. Run every command from the repository root.
 
-## Local, with Docker Desktop
+## Self-host with Docker and Tailscale Funnel (recommended, free)
 
-1. Start Postgres (loopback only, its own volume):
+Know this first:
 
-   ```sh
-   docker compose -f compose.local.yaml up -d --wait
-   export DATABASE_URL='postgres://kioku:kioku@127.0.0.1:55432/kioku?sslmode=disable'
-   ```
+- **Your computer must be on and awake** whenever you use Kioku, including from your phone. Claude calls the server from Anthropic's cloud, so while the computer sleeps no lesson can be saved. An always-on machine (an old PC or a Raspberry Pi) avoids this.
+- Measured once, 2026-12-09, on the maintainer's Windows machine with Docker Desktop (WSL 2): from `docker compose up` to a created user and green health checks took 77 seconds. Docker's build cache may have been warm, and Tailscale setup is not included.
+- Tailscale Funnel is in beta and available on all Tailscale plans, including the free one (https://tailscale.com/kb/1223/funnel, page validated 2026-01-20).
 
-2. Create the token pepper once and keep it in your password manager. Every token stops working if it changes.
+1. Install Docker Desktop and Tailscale, sign in to Tailscale, and in the Tailscale admin console turn on MagicDNS and HTTPS certificates (https://tailscale.com/kb/1223/funnel lists both as prerequisites). Find your machine's name with `tailscale status`. Your address is `https://<machine>.<tailnet>.ts.net`.
 
-   ```sh
-   export TOKEN_PEPPER="$(openssl rand -hex 32)"
-   ```
-
-3. Apply the migrations and create yourself. `user create` prints the connector URL and the dashboard token once; store both.
+2. Create `.env` next to `compose.yaml` (git ignores it) with these four lines. Generate each secret with `openssl rand -hex 32`. Keep a copy of `TOKEN_PEPPER` in your password manager: if it changes, every token stops working.
 
    ```sh
-   go run ./cmd/kioku migrate up
-   go run ./cmd/kioku user create --name "Your name" --tz Asia/Kolkata
+   TOKEN_PEPPER=<64 hex characters>
+   SESSION_SECRET=<64 hex characters>
+   PUBLIC_BASE_URL=https://<machine>.<tailnet>.ts.net
+   ALLOWED_HOSTS=<machine>.<tailnet>.ts.net,localhost
    ```
 
-4. Build the image and run it on the compose network, so it reaches the database as `db`. The image defaults to production mode; `KIOKU_ENV=development` relaxes the production checks for a local run.
+3. Start Kioku. This builds the image, starts Postgres, applies the migrations and starts the server on `127.0.0.1:8080`. Docker starts it again whenever Docker itself starts.
 
    ```sh
-   make docker-build VERSION=local
-   docker run --rm --name kioku --network kioku-local_default -p 127.0.0.1:8080:8080 \
-     -e KIOKU_ENV=development \
-     -e DATABASE_URL='postgres://kioku:kioku@db:5432/kioku?sslmode=disable' \
-     -e TOKEN_PEPPER="$TOKEN_PEPPER" \
-     kioku:local
+   docker compose up -d --build --wait
+   curl http://localhost:8080/healthz   # {"ok":true}
    ```
 
-5. Check it, in another terminal:
+4. Create yourself. It prints your connector URL and dashboard token once; store both.
 
    ```sh
-   curl http://localhost:8080/healthz   # {"ok":true}: the process is up
-   curl http://localhost:8080/readyz    # {"ok":true}: the database answers
+   docker compose run --rm kioku user create --name "Your name" --tz Asia/Kolkata
    ```
 
-   Open http://localhost:8080/app and sign in with the dashboard token. Without `SESSION_SECRET` the server makes a random one at start, so you sign in again after each restart; set it (`openssl rand -hex 32`) to keep sign-ins.
+5. Publish it with Funnel, in the background so it keeps running (https://tailscale.com/kb/1311/tailscale-funnel):
 
-Without Docker, `go run ./cmd/kioku serve` (or `make run`) does the same with the variables from steps 1 and 2.
+   ```sh
+   tailscale funnel --bg 8080
+   tailscale funnel status
+   curl https://<machine>.<tailnet>.ts.net/healthz
+   ```
 
-Claude calls the server from Anthropic's cloud, so it cannot reach `localhost`. To connect Claude you need a public https URL: set `PUBLIC_BASE_URL` to it and add its host to `ALLOWED_HOSTS`. Tunnels are out of scope here; the Cloud Run deploy below gives you such a URL.
+   Turn it off with `tailscale funnel --bg 8080 off`.
 
-Stop the server with Ctrl-C (the container is removed). `docker compose -f compose.local.yaml down` stops Postgres and keeps its data; add `-v` only to delete the data.
+6. Add the connector URL in Claude: [connect-claude.md](connect-claude.md). Open the dashboard at `https://<machine>.<tailnet>.ts.net/app` (or `http://localhost:8080/app` on the same computer) and sign in with the dashboard token.
 
-## Later: Cloud Run and Neon
+Update to a new version with `git pull`, then `docker compose up -d --build --wait`; migrations run first. Stop with `docker compose down`; your data stays in the `kioku-data` volume (`down -v` deletes it). Back up with [backup-restore.md](backup-restore.md).
 
-Not done yet. These are the steps from ARCHITECTURE section 15. Re-check the current Google Cloud and Neon documentation and pricing before you start.
+Fallback without a Tailscale account: a Cloudflare quick tunnel (`cloudflared tunnel --url http://localhost:8080`) needs no account, but its address changes every time it starts, so you would add the connector again each time (https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/trycloudflare/).
+
+Do not point an uptime monitor at `/readyz`: it queries the database on every call. Use `/healthz`.
+
+## Development: Postgres only
+
+For working on the code, `compose.local.yaml` runs just Postgres on `127.0.0.1:55432`:
+
+```sh
+docker compose -f compose.local.yaml up -d --wait
+export DATABASE_URL='postgres://kioku:kioku@127.0.0.1:55432/kioku?sslmode=disable'
+export TOKEN_PEPPER="$(openssl rand -hex 32)"
+go run ./cmd/kioku migrate up
+go run ./cmd/kioku serve        # or: make run
+```
+
+## Paused: Cloud Run and Neon
+
+Paused while the team runs Kioku for free (DEC-0049). These are the steps from ARCHITECTURE section 15. Re-check the current Google Cloud and Neon documentation and pricing before you start.
 
 1. Variables, project and APIs:
 

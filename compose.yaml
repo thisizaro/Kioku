@@ -1,0 +1,50 @@
+# Kioku, self-hosted: the server and its Postgres in one command. See docs/runbooks/deploy.md.
+#   docker compose up -d --build
+# Required in .env (next to this file): TOKEN_PEPPER, SESSION_SECRET, PUBLIC_BASE_URL, ALLOWED_HOSTS.
+name: kioku
+x-kioku: &kioku
+  build: .
+  image: kioku:selfhost
+  entrypoint: ["/kioku"]
+  environment:
+    KIOKU_ENV: ${KIOKU_ENV:-production}
+    DATABASE_URL: postgres://kioku:${POSTGRES_PASSWORD:-kioku}@db:5432/kioku?sslmode=disable
+    TOKEN_PEPPER: ${TOKEN_PEPPER:?set TOKEN_PEPPER in .env (openssl rand -hex 32), and keep a copy}
+    SESSION_SECRET: ${SESSION_SECRET:?set SESSION_SECRET in .env (openssl rand -hex 32)}
+    PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:?set PUBLIC_BASE_URL in .env, e.g. https://your-pc.your-tailnet.ts.net}
+    ALLOWED_HOSTS: ${ALLOWED_HOSTS:?set ALLOWED_HOSTS in .env, e.g. your-pc.your-tailnet.ts.net,localhost}
+    DEFAULT_TIMEZONE: ${DEFAULT_TIMEZONE:-Asia/Kolkata}
+    LOG_LEVEL: ${LOG_LEVEL:-info}
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: kioku
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-kioku}
+      POSTGRES_DB: kioku
+    volumes:
+      - kioku-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kioku -d kioku"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+  migrate:
+    <<: *kioku
+    command: ["migrate", "up"]
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+  kioku:
+    <<: *kioku
+    command: ["serve"]
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+volumes:
+  kioku-data:
