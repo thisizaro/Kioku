@@ -7,10 +7,10 @@ Live checklist. Agents update the Status block and tick tasks as they finish the
 | | |
 |---|---|
 | Current milestone | M4 Team improvements (trust, beginner start, free self-hosting) |
-| Current task | M4.3 honest grading and M4.4 Today page (two implementers running) |
+| Current task | M4.6 kioku doctor and ARCHITECTURE notes; team review of the M4 chunk |
 | Current branch | `m4-team-improvements` (from `m3-plan-progress`) |
-| Last green `make check` | 2026-12-09 04:50 IST, on b615105 |
-| Last updated | 2026-12-09 05:10 IST |
+| Last green `make check` | 2026-12-09 ~06:30 IST, with `make test-integration` and `make cover`, on 7760531 |
+| Last updated | 2026-12-09 ~06:35 IST |
 
 ## Morning report
 
@@ -31,10 +31,15 @@ Deferred by the team: Google sign-in, nudges (Sam wants them right after M4), ho
 
 - [x] M4.1/M4.2 instructions: save during the lesson in every mode and say "Saved.", never resend a logged mistake, 60-second first lesson, kana starter plan, strict grading, no pronunciation judgements. b615105
 - [x] M4.5 free self-hosting: `compose.yaml` (Postgres, one-shot migrate, server), Tailscale Funnel runbook in docs/runbooks/deploy.md (Cloud Run marked paused), Apache-2.0 LICENSE, README "Use it". Timed once: 77 s from `docker compose up` to a created user and green health checks. f010f3e
-- [ ] M4.3 mistake fixed only after three different days; last-lesson-saved in start_session (implementer running)
-- [ ] M4.4 Today page and login copy (implementer running)
-- [ ] M4.3b learner answer stored per review, pass-rate warning, weekly report sample
-- [ ] M4.6 `kioku doctor`
+- [x] M4.3 a mistake is fixed only after correct uses on three different local days, once per lesson (migration 00005). 7d8172a, DEC-0050
+- [x] M4.1 start_session says when the last lesson was saved and what it saved. 451635d, DEC-0050
+- [x] M4.4 Today page: "Speaking this week" is the headline, streak small, "Last lesson saved ..." line, a はじめまして first visit with one next step instead of zeros; login copy without CLI commands. bb6ff1d (app part in 451635d), DEC-0051
+- [x] M4.3b reviews carry the learner's own answer (migration 00006); start_session warns when over 95% of 14 days of reviews were recalled; the weekly report lists 5 answers to check. 3687c1d, 6d96a90, 7760531, DEC-0052
+- [ ] M4.6 `kioku doctor`, and "Changed by DEC" notes in ARCHITECTURE for migrations 00005 and 00006 and the new start_session fields
+
+**Gates on 7760531 (2026-12-09 ~06:30 IST):** `make check` green (lint, unit tests, govulncheck: no vulnerabilities, check-decisions OK with 66 entries); `make test-integration` green in all 15 packages including e2e; `make cover`: domain 100%, srs 95.8%, japanese 100%, app 89.5%, total 88.6%.
+
+**Note on running gates here:** `govulncheck` lives in `~/go/bin`, which is not on the default PATH in this shell; `export PATH="$PATH:$HOME/go/bin"` first.
 
 **For you in the morning**
 
