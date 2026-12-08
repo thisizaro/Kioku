@@ -1289,7 +1289,7 @@ func tallies(t *testing.T, db store.DB) {
 			t.Errorf("order %+v", all)
 		}
 		r, err := tx.ReviewTally(ctx, u.ID, at.Add(time.Hour))
-		if err != nil || r != (store.ReviewTally{Count: 2, Recalled: 0, Hinted: 1}) {
+		if err != nil || r != (store.ReviewTally{Count: 2, Recalled: 0, Hinted: 1, Answered: 2}) {
 			t.Errorf("reviews %+v %v", r, err)
 		}
 		// Only reviews with an answer, newest first, from since on, at most limit.

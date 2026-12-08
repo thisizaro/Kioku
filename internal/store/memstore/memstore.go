@@ -884,6 +884,9 @@ func (t *tx) ReviewTally(ctx context.Context, userID uuid.UUID, since time.Time)
 			continue
 		}
 		r.Count++
+		if l.Answer != "" {
+			r.Answered++
+		}
 		switch l.Result {
 		case "recalled":
 			r.Recalled++

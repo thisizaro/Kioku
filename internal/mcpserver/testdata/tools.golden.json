@@ -1438,6 +1438,10 @@
             "object"
           ]
         },
+        "evidence_warning": {
+          "description": "present only when few recent reviews included the learner answer; send answer with every review",
+          "type": "string"
+        },
         "focus_mistakes": {
           "items": {
             "additionalProperties": false,

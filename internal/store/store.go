@@ -101,7 +101,8 @@ type SessionRow struct {
 }
 
 // ReviewTally counts graded reviews.
-type ReviewTally struct{ Count, Recalled, Hinted int }
+// Answered counts those that kept the learner's answer.
+type ReviewTally struct{ Count, Recalled, Hinted, Answered int }
 
 // SessionActivity counts what one lesson saved: words first met in it, reviews graded in it
 // and mistakes (errors, not correct uses) logged in it.

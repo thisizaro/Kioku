@@ -110,6 +110,9 @@ func (f textFormat) render(b app.Bundle) string {
 	if b.GradingWarning != "" {
 		line("%s", b.GradingWarning)
 	}
+	if b.EvidenceWarning != "" {
+		line("%s", b.EvidenceWarning)
+	}
 
 	r := b.Reviews
 	if len(r.Items) == 0 {

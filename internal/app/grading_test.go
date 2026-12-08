@@ -93,3 +93,28 @@ func TestStartGradingWarningWindow(t *testing.T) {
 		}
 	}
 }
+
+// Claude sometimes grades without asking for the learner's answer, so the grade has no evidence.
+// With at least 20 graded reviews and fewer than 50 % carrying an answer, start_session says so.
+func TestEvidenceWarning(t *testing.T) {
+	const msg = "Evidence check: only %d%% of reviews in 14 days included the learner's answer; send answer with every review."
+	for name, tt := range map[string]struct {
+		count, answered int
+		want            string
+	}{
+		"19 reviews, none answered": {19, 0, ""},
+		"20 reviews, none answered": {20, 0, fmt.Sprintf(msg, 0)},
+		"20 reviews, 9 answered":    {20, 9, fmt.Sprintf(msg, 45)},
+		"20 reviews, 10 answered":   {20, 10, ""},
+		"100 reviews, 49 answered":  {100, 49, fmt.Sprintf(msg, 49)},
+		"100 reviews, 50 answered":  {100, 50, ""},
+		"no reviews":                {0, 0, ""},
+		"all answered":              {30, 30, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := evidenceWarning(store.ReviewTally{Count: tt.count, Answered: tt.answered}); got != tt.want {
+				t.Errorf("got %q, want %q", got, tt.want)
+			}
+		})
+	}
+}

@@ -861,8 +861,8 @@ func (t tx) SessionRows(ctx context.Context, userID uuid.UUID, from, to domain.D
 func (t tx) ReviewTally(ctx context.Context, userID uuid.UUID, since time.Time) (store.ReviewTally, error) {
 	var r store.ReviewTally
 	err := t.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE result = 'recalled'),
-			count(*) FILTER (WHERE result = 'recalled_with_hint')
-		FROM review_logs WHERE user_id = $1 AND reviewed_at >= $2`, userID, since).Scan(&r.Count, &r.Recalled, &r.Hinted)
+			count(*) FILTER (WHERE result = 'recalled_with_hint'), count(answer)
+		FROM review_logs WHERE user_id = $1 AND reviewed_at >= $2`, userID, since).Scan(&r.Count, &r.Recalled, &r.Hinted, &r.Answered)
 	return r, wrap("review tally", err)
 }
 

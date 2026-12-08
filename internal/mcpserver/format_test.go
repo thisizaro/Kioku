@@ -157,3 +157,19 @@ func TestStartTextSavedLine(t *testing.T) {
 		})
 	}
 }
+
+// The evidence warning appears only when the bundle has one.
+func TestStartTextEvidenceWarning(t *testing.T) {
+	const warn = "Evidence check: only 30% of reviews in 14 days included the learner's answer; send answer with every review."
+	b := seededBundle()
+	if text := StartText(b); strings.Contains(text, "Evidence check") || startOut(b).EvidenceWarning != "" {
+		t.Errorf("a warning without one in the bundle:\n%s", text)
+	}
+	b.EvidenceWarning = warn
+	if text := StartText(b); !strings.Contains(text, "\n"+warn+"\n") {
+		t.Errorf("want %q in:\n%s", warn, text)
+	}
+	if got := startOut(b).EvidenceWarning; got != warn {
+		t.Errorf("structured warning %q", got)
+	}
+}
