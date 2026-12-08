@@ -489,6 +489,8 @@ erDiagram
 This SQL is the source of truth. Write it as goose migrations in `migrations/` (for example `00001_core.sql` for M1 tables, `00002_learner_model.sql` for M2, `00003_course_plan.sql` for M3), each with `-- +goose Up` and `-- +goose Down` sections. Embed them in the binary with `//go:embed`. All timestamps are `timestamptz` in UTC. All "local" dates are computed with the user's `timezone`.
 
 > Changed by DEC-0040, DEC-0041 and DEC-0043: as built, `00002_indexes.sql` holds the M1 indexes, `00003_learner_model.sql` the M2 tables (with `mistake_events."right"` quoted, because `right` is reserved) and `00004_course_plan.sql` the M3 tables, the `plan_unit_id` columns on `sessions` and `words`, and partial indexes `words_plan_unit` and `sessions_plan_unit` (the second keeps a plan delete from scanning sessions; nothing reads the column, and DEC-0046 leaves it out of the export).
+> Changed by DEC-0050: migration `00005` adds `mistake_patterns.last_correct_at` (timestamptz) and `last_correct_session_id` (FK to `sessions`, `ON DELETE SET NULL`); an error clears both.
+> Changed by DEC-0052: migration `00006` adds nullable `review_logs.answer` (the learner's answer, up to 200 runes); it is included in the export.
 
 ```sql
 -- Extensions
@@ -819,6 +821,8 @@ Focus mistakes: particle-ga-with-suki (3x) "コーヒーを好きです" to "コ
 
 > Changed by DEC-0044: `known_pattern_keys` lists open patterns first, then fixed ones, up to 20, so a relapse reuses the old key (the struct comment above says "non-fixed").
 > Changed by DEC-0043: `course` is null for a finished plan as well as for no plan.
+> Changed by DEC-0050: `last_session` also carries `saved_at` (RFC 3339) and `saved` (`words_added`, `reviews`, `mistakes`), with one text line; both are absent on a first lesson.
+> Changed by DEC-0052: `start_session` adds `grading_warning` and a text line when at least 20 reviews in the last 14 local days were more than 95 percent recalled without help.
 
 ### 8.4 `add_words`
 
@@ -841,6 +845,8 @@ Focus mistakes: particle-ga-with-suki (3x) "コーヒーを好きです" to "コ
 **Output:** `{ "recorded": [{"word", "result", "next_review", "interval_days"}], "duplicates": ["word"], "unknown": ["word"] }`. `unknown` means not in the word list, so call add_words if it was taught.
 
 **Behaviour:** for each review, look up the card by normalised word (`SELECT ... FOR UPDATE`). Map the result to an FSRS rating (section 9.3), apply `f.Next(card, now, rating)`, update the card and insert the review log, all in one transaction per call. A unique-violation on `(card_id, session_id)` (pgconn error code `23505`) means it was already graded this session, so it goes to `duplicates` and the card is unchanged. Use a savepoint per review so one duplicate doesn't abort the transaction.
+
+> Changed by DEC-0052: each review item (here and in `end_session`) accepts an optional `answer` (up to 200 runes), stored in `review_logs.answer` as evidence for the grade.
 
 ### 8.6 `search_words`
 
@@ -1124,6 +1130,7 @@ stateDiagram-v2
 - The first `error` for a new key requires `description`. Without it, return a validation message for that item and continue with the others.
 
 > Changed by DEC-0044: `known_pattern_keys` in `start_session` includes fixed keys (open first, then fixed, up to 20), so a relapse of a fixed pattern reuses its key instead of creating a new one.
+> Changed by DEC-0050: a pattern becomes fixed after correct uses on three different local days, counted at most once per lesson (not three in a row within one conversation). A correct use on the same day or in the same lesson is recorded as an event, returns `changed: updated` and leaves `correct_streak` and `status` alone.
 > Settled by DEC-0041: a bad item comes back with `changed: invalid` and a `problem`; the other items are saved. `end_session` counts only items that changed something.
 
 ### 9.6 Streaks
@@ -1363,6 +1370,7 @@ Server-rendered pages with `html/template` and an embedded `static/style.css` (`
 All dashboard handlers call the same `app` services as the MCP tools. No business logic lives in templates or handlers.
 
 > Settled by DEC-0045: login accepts only a `dashboard` token (a connector token is refused), `Secure` is set when `PUBLIC_BASE_URL` is https and off for a local http run. The words page shows at most 100 rows and the lesson log the last 90 days. Cookie and CSRF details are in section 11.4.
+> Changed by DEC-0051: Today leads with speaking minutes this week (sum of `minutes` of lessons finished in the last 7 local days) and a "Last lesson saved" line (new words, reviews and mistakes, from `SessionActivity`). A learner with no finished lesson sees a first-visit state with one next step instead of zeros.
 
 ### 12.2 Alternative to test (from the tutor)
 
@@ -1461,6 +1469,8 @@ type Config struct {
 ---
 
 ## 15. Deployment (Google Cloud Run + Neon Postgres)
+
+> Changed by DEC-0049: Kioku is distributed free as a self-hosted setup: `compose.yaml` runs Postgres, a one-shot migrate service and the server, and Tailscale Funnel publishes port 8080 over https (`docs/runbooks/deploy.md`). The Cloud Run steps below are paused, not deleted. The repository is licensed Apache-2.0. `kioku doctor` checks a setup.
 
 ### 15.1 Topology
 
