@@ -69,6 +69,10 @@ func (l *Lessons) LogMistakes(ctx context.Context, userID uuid.UUID, sessionID s
 
 func (l *Lessons) logIn(ctx context.Context, tx store.Tx, user store.User, ses store.Session, items []MistakeInput) ([]MistakeResult, error) {
 	now := l.Clock.Now()
+	loc, err := domain.Location(user.Timezone)
+	if err != nil {
+		return nil, fmt.Errorf("time zone: %w", err)
+	}
 	out := make([]MistakeResult, 0, len(items))
 	for i, in := range items {
 		if store.HasNUL(in.PatternKey, in.Category, in.Description, in.Wrong, in.Right) {
@@ -88,8 +92,12 @@ func (l *Lessons) logIn(ctx context.Context, tx store.Tx, user store.User, ses s
 				Problem: "description is required the first time a pattern is logged"})
 			continue
 		}
-		state := domain.Mistake{Status: p.Status, Errors: p.Errors, Streak: p.Streak, Relapses: p.Relapses}
-		changed := state.Apply(kind, exists)
+		state := domain.Mistake{Status: p.Status, Errors: p.Errors, Streak: p.Streak, Relapses: p.Relapses,
+			LastCorrect: p.LastCorrectAt}
+		if p.LastCorrectSessionID != uuid.Nil {
+			state.LastSession = p.LastCorrectSessionID.String()
+		}
+		changed := state.Apply(kind, exists, now, loc, ses.ID.String())
 		if changed == "ignored" {
 			out = append(out, MistakeResult{PatternKey: in.PatternKey, Changed: changed})
 			continue
@@ -110,6 +118,12 @@ func (l *Lessons) logIn(ctx context.Context, tx store.Tx, user store.User, ses s
 			}
 		}
 		p.Status, p.Errors, p.Streak, p.Relapses, p.LastSeenAt = state.Status, state.Errors, state.Streak, state.Relapses, now
+		p.LastCorrectAt, p.LastCorrectSessionID = state.LastCorrect, uuid.Nil
+		if state.LastSession != "" {
+			if p.LastCorrectSessionID, err = uuid.Parse(state.LastSession); err != nil {
+				return nil, fmt.Errorf("last correct session: %w", err)
+			}
+		}
 		if err := tx.SaveMistakePattern(ctx, p); err != nil {
 			return nil, err
 		}

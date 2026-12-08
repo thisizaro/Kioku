@@ -82,7 +82,7 @@ func dashMistakes(t *testing.T, db store.DB) {
 	logM(t, l, u, niDe)
 	use := MistakeInput{PatternKey: niDe.PatternKey, Category: "particle", Kind: "correct_use"}
 	for range 3 {
-		clk.add(time.Minute)
+		clk.add(24 * time.Hour) // fixed needs three different days
 		logM(t, l, u, use)
 	}
 	ms, err := l.MistakeList(context.Background(), u.ID)

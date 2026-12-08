@@ -1087,6 +1087,7 @@ func mistakes(t *testing.T, db store.DB) {
 			t.Errorf("%+v %v", got, err)
 		}
 		got.Errors, got.ExampleWrong, got.LastSeenAt = 7, "私は学校に勉強します", at.Add(7*time.Hour)
+		got.LastCorrectAt, got.LastCorrectSessionID = at.Add(8*time.Hour), ses.ID
 		if err := tx.SaveMistakePattern(ctx, got); err != nil {
 			return err
 		}
@@ -1107,6 +1108,12 @@ func mistakes(t *testing.T, db store.DB) {
 		}
 		if focus[0].Errors != 7 || focus[0].ExampleWrong != "私は学校に勉強します" {
 			t.Errorf("update lost: %+v", focus[0])
+		}
+		if !focus[0].LastCorrectAt.Equal(at.Add(8*time.Hour)) || focus[0].LastCorrectSessionID != ses.ID {
+			t.Errorf("last counted correct use lost: %+v", focus[0])
+		}
+		if !focus[1].LastCorrectAt.IsZero() || focus[1].LastCorrectSessionID != uuid.Nil {
+			t.Errorf("a pattern with no counted use: %+v", focus[1])
 		}
 		all, err := tx.PatternKeys(ctx, u.ID, 20)
 		if want := []string{"active-new", "improving-recent", "active-mid", "active-old", "fixed"}; err != nil || !slices.Equal(all, want) {

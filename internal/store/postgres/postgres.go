@@ -631,13 +631,19 @@ func (t tx) Stats(ctx context.Context, userID uuid.UUID, matureStability float64
 }
 
 const mistakeColumns = `id, user_id, pattern_key, category, description, coalesce(example_wrong, ''), coalesce(example_right, ''),
-	error_count, correct_streak, relapses, status, first_seen_at, last_seen_at`
+	error_count, correct_streak, relapses, status, first_seen_at, last_seen_at, last_correct_at, last_correct_session_id`
 
 func scanMistake(row scanner) (store.MistakePattern, error) {
 	var p store.MistakePattern
+	var lastCorrect *time.Time
+	var lastSession *uuid.UUID
 	err := row.Scan(&p.ID, &p.UserID, &p.Key, &p.Category, &p.Description, &p.ExampleWrong, &p.ExampleRight,
-		&p.Errors, &p.Streak, &p.Relapses, &p.Status, &p.FirstSeenAt, &p.LastSeenAt)
+		&p.Errors, &p.Streak, &p.Relapses, &p.Status, &p.FirstSeenAt, &p.LastSeenAt, &lastCorrect, &lastSession)
 	p.FirstSeenAt, p.LastSeenAt = p.FirstSeenAt.UTC(), p.LastSeenAt.UTC()
+	p.LastCorrectAt = fromNull(lastCorrect).UTC()
+	if lastSession != nil {
+		p.LastCorrectSessionID = *lastSession
+	}
 	return p, err
 }
 
@@ -655,15 +661,18 @@ func (t tx) SaveMistakePattern(ctx context.Context, p store.MistakePattern) erro
 		return store.ErrInvalidText
 	}
 	_, err := t.Exec(ctx, `INSERT INTO mistake_patterns (id, user_id, pattern_key, category, description, example_wrong,
-			example_right, error_count, correct_streak, relapses, status, first_seen_at, last_seen_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+			example_right, error_count, correct_streak, relapses, status, first_seen_at, last_seen_at,
+			last_correct_at, last_correct_session_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
 		ON CONFLICT (id) DO UPDATE SET category = EXCLUDED.category, description = EXCLUDED.description,
 			example_wrong = EXCLUDED.example_wrong, example_right = EXCLUDED.example_right, error_count = EXCLUDED.error_count,
 			correct_streak = EXCLUDED.correct_streak, relapses = EXCLUDED.relapses, status = EXCLUDED.status,
-			last_seen_at = EXCLUDED.last_seen_at
+			last_seen_at = EXCLUDED.last_seen_at, last_correct_at = EXCLUDED.last_correct_at,
+			last_correct_session_id = EXCLUDED.last_correct_session_id
 		WHERE mistake_patterns.user_id = EXCLUDED.user_id`,
 		p.ID, p.UserID, p.Key, p.Category, p.Description, nullStr(p.ExampleWrong), nullStr(p.ExampleRight),
-		p.Errors, p.Streak, p.Relapses, p.Status, p.FirstSeenAt, p.LastSeenAt)
+		p.Errors, p.Streak, p.Relapses, p.Status, p.FirstSeenAt, p.LastSeenAt,
+		nullTime(p.LastCorrectAt), nullUUID(p.LastCorrectSessionID))
 	return wrap("save mistake", err)
 }
 

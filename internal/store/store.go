@@ -158,6 +158,12 @@ type MistakePattern struct {
 
 // MistakeEvent is one observation of a pattern.
 type MistakeEvent struct {
+
+	// LastCorrectAt and LastCorrectSessionID mark the latest correct use that counted toward
+	// fixing the pattern (zero when none has since the last error). They let the "three
+	// different days, once per lesson" rule be applied without scanning events.
+	LastCorrectAt        time.Time
+	LastCorrectSessionID uuid.UUID
 	ID        uuid.UUID
 	PatternID uuid.UUID
 	SessionID uuid.UUID

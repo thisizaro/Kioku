@@ -17,6 +17,8 @@ func mistakeSuite(t *testing.T, open func(*testing.T) store.DB) {
 		"first error needs words": mistakesNeedDescription,
 		"focus in the bundle":     mistakesInBundle,
 		"in end_session":          mistakesInEnd,
+		"fix needs three days":    mistakesNeedThreeDays,
+		"local midnight":          mistakesLocalMidnight,
 	} {
 		t.Run(name, func(t *testing.T) { f(t, open(t)) })
 	}
@@ -44,7 +46,7 @@ func mistakesLogAndFix(t *testing.T, db store.DB) {
 	use := MistakeInput{PatternKey: niDe.PatternKey, Category: "particle", Kind: "correct_use"}
 	var last []MistakeResult
 	for range 3 {
-		clk.add(time.Minute)
+		clk.add(24 * time.Hour) // a correct use counts once per day, so three days
 		last = logM(t, l, u, use)
 	}
 	if last[0].Changed != "fixed" || last[0].Status != "fixed" {
@@ -111,5 +113,42 @@ func mistakesInEnd(t *testing.T, db store.DB) {
 	bad.Mistakes = []MistakeInput{{PatternKey: "x", Category: "other", Description: strings.Repeat("a", 3), Wrong: "a\x00"}}
 	if _, err := l.End(context.Background(), u.ID, bad); err == nil {
 		t.Error("NUL accepted")
+	}
+}
+
+func correctUse() MistakeInput {
+	return MistakeInput{PatternKey: niDe.PatternKey, Category: "particle", Kind: "correct_use"}
+}
+
+// AC-8.2: three correct uses in one sitting do not fix a pattern; they count as one.
+func mistakesNeedThreeDays(t *testing.T, db store.DB) {
+	l, clk, u := seededLearner(t, db)
+	logM(t, l, u, niDe)
+	r := logM(t, l, u, correctUse(), correctUse(), correctUse())
+	if r[2].Changed == "fixed" || r[2].Streak != 1 || r[2].Status != "improving" {
+		t.Fatalf("one lesson, one day: %+v", r)
+	}
+	clk.add(24 * time.Hour)
+	if r := logM(t, l, u, correctUse()); r[0].Streak != 2 || r[0].Changed == "fixed" {
+		t.Fatalf("second day: %+v", r)
+	}
+	clk.add(24 * time.Hour)
+	if r := logM(t, l, u, correctUse(), correctUse()); r[0].Changed != "fixed" || r[1].Streak != 3 {
+		t.Fatalf("third day: %+v", r)
+	}
+}
+
+// The learner's day, not the UTC day: 23:50 and 00:10 in Kolkata are two days one UTC day apart.
+func mistakesLocalMidnight(t *testing.T, db store.DB) {
+	l, clk, u := seededLearner(t, db)
+	logM(t, l, u, niDe)
+	clk.set("2026-12-08T23:50:00")
+	logM(t, l, u, correctUse())
+	if _, err := l.Sessions.End(context.Background(), u.ID, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	clk.set("2026-12-09T00:10:00")
+	if r := logM(t, l, u, correctUse()); r[0].Streak != 2 {
+		t.Errorf("next local day: %+v", r)
 	}
 }

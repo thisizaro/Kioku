@@ -662,6 +662,9 @@ func (t *tx) SaveMistakePattern(ctx context.Context, p store.MistakePattern) err
 		}
 	}
 	p.FirstSeenAt, p.LastSeenAt = micro(p.FirstSeenAt), micro(p.LastSeenAt)
+	if !p.LastCorrectAt.IsZero() {
+		p.LastCorrectAt = micro(p.LastCorrectAt)
+	}
 	t.data.mistakes[p.ID] = p
 	return nil
 }
