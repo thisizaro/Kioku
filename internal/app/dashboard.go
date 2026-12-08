@@ -26,7 +26,19 @@ type TodayView struct {
 	DueToday, DueTomorrow int // due tomorrow includes today's
 	Course                *CourseUnit
 	Last                  *LastSession
+	Words                 int          // every word the learner has
+	SpeakingMinutes       int          // minutes of lessons finished in the last 7 local days
+	Saved                 *SavedLesson // the latest finished lesson, nil when there is none
 }
+
+// SavedLesson is what the latest finished lesson put into Kioku.
+type SavedLesson struct {
+	At                       time.Time // when it ended, in the learner's zone
+	Words, Reviews, Mistakes int
+}
+
+// speakingDays is the window of the Today page's speaking time.
+const speakingDays = 7
 
 // WordRow is one word in the word list.
 type WordRow struct {
@@ -116,8 +128,35 @@ func (l *Lessons) Today(ctx context.Context, userID uuid.UUID) (TodayView, error
 		if v.Course, err = courseOf(ctx, tx, user.ID, today); err != nil {
 			return err
 		}
-		v.Last, err = lastSession(ctx, tx, user.ID, uuid.Nil, today)
-		return err
+		if v.Last, err = lastSession(ctx, tx, user.ID, uuid.Nil, today); err != nil {
+			return err
+		}
+		t, err := tx.WordTally(ctx, user.ID, today.Start(loc), matureStability)
+		if err != nil {
+			return err
+		}
+		v.Words = t.Total
+		from, _ := window(today, speakingDays, loc)
+		rows, err := tx.SessionRows(ctx, user.ID, from, today)
+		if err != nil {
+			return err
+		}
+		for _, r := range rows {
+			v.SpeakingMinutes += r.Session.Minutes
+		}
+		if v.Last == nil {
+			return nil
+		}
+		last, _, err := tx.LastFinishedSession(ctx, user.ID, uuid.Nil)
+		if err != nil {
+			return err
+		}
+		act, err := tx.SessionActivity(ctx, last.ID)
+		if err != nil {
+			return err
+		}
+		v.Saved = &SavedLesson{At: last.EndedAt.In(loc), Words: act.Words, Reviews: act.Reviews, Mistakes: act.Mistakes}
+		return nil
 	})
 	return v, err
 }

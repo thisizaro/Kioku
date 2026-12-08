@@ -894,6 +894,29 @@ func (t *tx) ReviewTally(ctx context.Context, userID uuid.UUID, since time.Time)
 	return r, nil
 }
 
+func (t *tx) SessionActivity(ctx context.Context, sessionID uuid.UUID) (store.SessionActivity, error) {
+	if err := t.check(ctx); err != nil {
+		return store.SessionActivity{}, err
+	}
+	var a store.SessionActivity
+	for _, l := range t.data.logs {
+		if l.SessionID == sessionID {
+			a.Reviews++
+		}
+	}
+	for _, w := range t.data.words {
+		if w.FirstSessionID == sessionID {
+			a.Words++
+		}
+	}
+	for _, e := range t.data.events {
+		if e.SessionID == sessionID && e.Kind == "error" {
+			a.Mistakes++
+		}
+	}
+	return a, nil
+}
+
 func (t *tx) WordTally(ctx context.Context, userID uuid.UUID, since time.Time, matureStability float64) (store.WordTally, error) {
 	if err := t.check(ctx); err != nil {
 		return store.WordTally{}, err

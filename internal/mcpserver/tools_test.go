@@ -126,6 +126,12 @@ func TestALessonThroughTheTools(t *testing.T) {
 	if !strings.Contains(text, "探す(さがす)") || start["last_session"] == nil {
 		t.Fatalf("next day: %s", text)
 	}
+	// The learner can trust the memory: the last save is named, in local time, with its counts.
+	ls := start["last_session"].(map[string]any)
+	lsSaved, _ := ls["saved"].(map[string]any)
+	if at, _ := ls["saved_at"].(string); !strings.HasSuffix(at, "+05:30") || lsSaved["words_added"] != float64(2) || !strings.Contains(text, "Last saved: ") || !strings.Contains(text, "(2 new words, 0 reviews, 0 mistakes)") {
+		t.Errorf("saved %v %v\n%s", ls["saved_at"], lsSaved, text)
+	}
 	rec, text := callTool(t, cs, "record_reviews", map[string]any{"reviews": []map[string]any{
 		{"word": "探す", "result": "recalled"}, {"word": "探す", "result": "failed"}, {"word": "未知", "result": "failed"},
 	}})

@@ -866,6 +866,16 @@ func (t tx) ReviewTally(ctx context.Context, userID uuid.UUID, since time.Time) 
 	return r, wrap("review tally", err)
 }
 
+func (t tx) SessionActivity(ctx context.Context, sessionID uuid.UUID) (store.SessionActivity, error) {
+	var a store.SessionActivity
+	err := t.QueryRow(ctx, `SELECT
+			(SELECT count(*) FROM words WHERE first_session_id = $1),
+			(SELECT count(*) FROM review_logs WHERE session_id = $1),
+			(SELECT count(*) FROM mistake_events WHERE session_id = $1 AND kind = 'error')`,
+		sessionID).Scan(&a.Words, &a.Reviews, &a.Mistakes)
+	return a, wrap("session activity", err)
+}
+
 func (t tx) WordTally(ctx context.Context, userID uuid.UUID, since time.Time, matureStability float64) (store.WordTally, error) {
 	var w store.WordTally
 	err := t.QueryRow(ctx, `SELECT

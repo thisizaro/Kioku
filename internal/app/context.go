@@ -91,6 +91,7 @@ type Bundle struct {
 	Learner          Learner
 	Streak           domain.Streak
 	LastSession      *LastSession
+	LastSaved        *SavedLesson // when the last finished lesson was saved and what it saved; nil on a first lesson
 	Reviews          DueReviews
 	FocusMistakes    []FocusMistake
 	KnownPatternKeys []string
@@ -147,6 +148,9 @@ func (l *Lessons) fill(ctx context.Context, tx store.Tx, userID uuid.UUID, ses s
 	}
 
 	if b.LastSession, err = lastSession(ctx, tx, user.ID, ses.ID, today); err != nil {
+		return err
+	}
+	if b.LastSaved, err = lastSaved(ctx, tx, user.ID, ses.ID, loc); err != nil {
 		return err
 	}
 

@@ -6,6 +6,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"regexp"
@@ -376,13 +377,22 @@ type StreakOut struct {
 
 // LastSessionOut is the previous lesson.
 type LastSessionOut struct {
-	Date                string   `json:"date"`
-	DaysAgo             int      `json:"days_ago"`
-	Summary             string   `json:"summary"`
-	NextPlan            string   `json:"next_plan"`
-	GoodSentences       []string `json:"good_sentences"`
-	LongestJPStretchMin *float64 `json:"longest_jp_stretch_min,omitempty"`
-	EnglishSwitches     *int     `json:"english_switches,omitempty"`
+	Date                string          `json:"date"`
+	DaysAgo             int             `json:"days_ago"`
+	Summary             string          `json:"summary"`
+	NextPlan            string          `json:"next_plan"`
+	GoodSentences       []string        `json:"good_sentences"`
+	LongestJPStretchMin *float64        `json:"longest_jp_stretch_min,omitempty"`
+	EnglishSwitches     *int            `json:"english_switches,omitempty"`
+	SavedAt             string          `json:"saved_at,omitempty" jsonschema:"when that lesson was saved, local time with offset (RFC 3339)"`
+	Saved               *LessonSavedOut `json:"saved,omitempty" jsonschema:"what that lesson saved"`
+}
+
+// LessonSavedOut counts what a finished lesson saved.
+type LessonSavedOut struct {
+	WordsAdded int `json:"words_added"`
+	Reviews    int `json:"reviews"`
+	Mistakes   int `json:"mistakes"`
 }
 
 // ReviewItemOut is a due word.
@@ -969,6 +979,10 @@ func startOut(b app.Bundle) StartOut {
 		if s.EnglishSwitches >= 0 {
 			v := s.EnglishSwitches
 			ls.EnglishSwitches = &v
+		}
+		if sv := b.LastSaved; sv != nil {
+			ls.SavedAt = sv.At.Format(time.RFC3339)
+			ls.Saved = &LessonSavedOut{WordsAdded: sv.Words, Reviews: sv.Reviews, Mistakes: sv.Mistakes}
 		}
 		out.LastSession = ls
 	}

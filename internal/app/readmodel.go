@@ -29,6 +29,24 @@ func lastSession(ctx context.Context, tx store.Tx, userID, except uuid.UUID, tod
 		EnglishSwitches: notes.EnglishSwitches}, nil
 }
 
+// lastSaved says when the most recent finished lesson other than except (uuid.Nil for none)
+// ended, in the learner's zone, and what it saved. It is nil when there is no such lesson. It
+// is what lets the learner trust the memory: "saved at 21:15, 3 words, 5 reviews".
+func lastSaved(ctx context.Context, tx store.Tx, userID, except uuid.UUID, loc *time.Location) (*SavedLesson, error) {
+	last, _, err := tx.LastFinishedSession(ctx, userID, except)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	act, err := tx.SessionActivity(ctx, last.ID)
+	if err != nil {
+		return nil, err
+	}
+	return &SavedLesson{At: last.EndedAt.In(loc), Words: act.Words, Reviews: act.Reviews, Mistakes: act.Mistakes}, nil
+}
+
 // dueBy counts the cards due before the start of the learner's day today+days: days 1 is
 // due today, days 2 is due by the end of tomorrow. Overdue cards are included.
 func dueBy(ctx context.Context, tx store.Tx, userID uuid.UUID, loc *time.Location, today domain.Date, days int) (int, error) {

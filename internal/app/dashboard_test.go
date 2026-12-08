@@ -7,13 +7,16 @@ import (
 	"time"
 
 	"github.com/thisizaro/kioku/internal/domain"
+	"github.com/thisizaro/kioku/internal/srs"
 	"github.com/thisizaro/kioku/internal/store"
 	"github.com/thisizaro/kioku/internal/store/memstore"
+	"github.com/thisizaro/kioku/internal/store/storetest"
 )
 
 func dashboardSuite(t *testing.T, open func(*testing.T) store.DB) {
 	for name, f := range map[string]func(*testing.T, store.DB){
 		"today":     dashToday,
+		"today new": dashTodayNew,
 		"words":     dashWords,
 		"mistakes":  dashMistakes,
 		"plan":      dashPlan,
@@ -39,6 +42,14 @@ func dashToday(t *testing.T, db store.DB) {
 	}
 	if v.DueToday < 1 || v.DueTomorrow < v.DueToday || v.Last == nil || v.Last.NextPlan != "Practise 好き/嫌い with reasons." || v.Last.DaysAgo != 1 {
 		t.Errorf("due %d/%d last %+v", v.DueToday, v.DueTomorrow, v.Last)
+	}
+	// Both seeded lessons (20 and 25 minutes) fall in the last 7 local days.
+	if v.SpeakingMinutes != 45 || v.Words != 4 {
+		t.Errorf("speaking %d words %d", v.SpeakingMinutes, v.Words)
+	}
+	// The last lesson ended 2026-12-08 19:25 local time with one new word and two reviews.
+	if v.Saved == nil || v.Saved.At.Format("Mon 15:04") != "Tue 19:25" || v.Saved.Words != 1 || v.Saved.Reviews != 2 || v.Saved.Mistakes != 0 {
+		t.Errorf("saved %+v", v.Saved)
 	}
 	setPlan(t, l, u, twelveWeeks())
 	if v, _ := l.Today(context.Background(), u.ID); v.Course == nil || v.Course.Week != 1 {
@@ -134,5 +145,32 @@ func dashReadOnly(t *testing.T, db store.DB) {
 	b, _ := l.Start(context.Background(), u.ID, "text", nil)
 	if len(rows) != 2 || b.Resumed {
 		t.Errorf("the dashboard opened a lesson: %d rows, resumed %v", len(rows), b.Resumed)
+	}
+}
+
+// A learner who has not finished a lesson yet gets no saved-lesson line and no speaking time.
+func dashTodayNew(t *testing.T, db store.DB) {
+	ctx := context.Background()
+	clk := &clockAt{}
+	clk.set("2026-12-09T10:00:00")
+	u := storetest.NewUser("Mei")
+	if err := db.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		if err := tx.CreateUser(ctx, u); err != nil {
+			return err
+		}
+		return tx.CreateProfile(ctx, u.ID)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	l := NewLessons(db, clk, srs.NewScheduler())
+	v, err := l.Today(ctx, u.ID)
+	if err != nil || v.Last != nil || v.Saved != nil || v.Words != 0 || v.SpeakingMinutes != 0 {
+		t.Fatalf("empty learner %+v %v", v, err)
+	}
+	if _, err := l.Words.Add(ctx, u.ID, "", []WordInput{{Word: "猫", Reading: "ねこ", Meaning: "cat"}}); err != nil {
+		t.Fatal(err)
+	}
+	if v, err = l.Today(ctx, u.ID); err != nil || v.Words != 1 || v.Last != nil || v.Saved != nil {
+		t.Errorf("words but no finished lesson %+v %v", v, err)
 	}
 }

@@ -100,6 +100,9 @@ func (f textFormat) render(b app.Bundle) string {
 		if len(s.GoodSentences) > 0 {
 			line("Good sentences last time: %s", cutm(strings.Join(s.GoodSentences, " / "), maxLineRunes))
 		}
+		if sv := b.LastSaved; sv != nil {
+			line("%s", savedText(sv))
+		}
 	} else {
 		line("First lesson: no history yet.")
 	}
@@ -172,6 +175,23 @@ func ago(days int, date fmt.Stringer) string {
 		return "on " + date.String()
 	}
 	return fmt.Sprintf("%d days ago", days)
+}
+
+// savedText says when the last lesson was saved and what it saved, in the learner's zone, so
+// the learner can trust that the memory is current.
+func savedText(s *app.SavedLesson) string {
+	what := "nothing was saved"
+	if s.Words+s.Reviews+s.Mistakes > 0 {
+		what = fmt.Sprintf("%s, %s, %s", plural(s.Words, "new word"), plural(s.Reviews, "review"), plural(s.Mistakes, "mistake"))
+	}
+	return fmt.Sprintf("Last saved: %s %s (%s).", s.At.Format("Mon 2006-01-02 15:04"), s.At.Format("MST"), what)
+}
+
+func plural(n int, noun string) string {
+	if n == 1 {
+		return "1 " + noun
+	}
+	return fmt.Sprintf("%d %ss", n, noun)
 }
 
 // one keeps learner text on one line.

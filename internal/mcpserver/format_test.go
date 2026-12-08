@@ -5,6 +5,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -48,6 +49,7 @@ func seededBundle() app.Bundle {
 			Summary:  "Talked about Naruto; struggled with を vs が with 好き.",
 			NextPlan: "Practise 好き/嫌い with reasons.", GoodSentences: []string{"ナルトが好きです。", "毎日コードを書きます。"},
 			LongestJPStretchMin: 3.5, EnglishSwitches: 4},
+		LastSaved: &app.SavedLesson{At: time.Date(2026, 12, 7, 21, 15, 0, 0, time.FixedZone("IST", 5*3600+1800)), Words: 3, Reviews: 5, Mistakes: 1},
 		Reviews: app.DueReviews{DueTotal: 12, Items: []app.ReviewItem{
 			{Word: "探す", Reading: "さがす", Meaning: "to look for", SuggestedMode: "production", LastResult: "failed", Lapses: 1},
 			{Word: "便利", Reading: "べんり", Meaning: "convenient", SuggestedMode: "woven"},
@@ -104,5 +106,30 @@ func TestStartTextShowsTheCourse(t *testing.T) {
 	b.Course = nil
 	if strings.Contains(StartText(b), "Course") {
 		t.Error("a course line without a plan")
+	}
+}
+
+// The save line is what lets the learner trust the memory, so it says plainly when a lesson
+// saved nothing and never invents a count.
+func TestStartTextSavedLine(t *testing.T) {
+	ist := time.FixedZone("IST", 5*3600+1800)
+	at := time.Date(2026, 12, 7, 21, 15, 0, 0, ist)
+	for name, tt := range map[string]struct {
+		saved *app.SavedLesson
+		want  string
+	}{
+		"counts":      {&app.SavedLesson{At: at, Words: 1, Reviews: 2, Mistakes: 1}, "Last saved: Mon 2026-12-07 21:15 IST (1 new word, 2 reviews, 1 mistake)."},
+		"nothing":     {&app.SavedLesson{At: at}, "Last saved: Mon 2026-12-07 21:15 IST (nothing was saved)."},
+		"first":       {nil, ""},
+		"other zones": {&app.SavedLesson{At: at.UTC().In(time.FixedZone("CET", 3600)), Words: 2}, "Last saved: Mon 2026-12-07 16:45 CET (2 new words, 0 reviews, 0 mistakes)."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := seededBundle()
+			b.LastSaved = tt.saved
+			text := StartText(b)
+			if tt.want == "" && strings.Contains(text, "Last saved") || tt.want != "" && !strings.Contains(text, "\n"+tt.want+"\n") {
+				t.Errorf("want %q in:\n%s", tt.want, text)
+			}
+		})
 	}
 }

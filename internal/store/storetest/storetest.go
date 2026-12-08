@@ -1299,6 +1299,22 @@ func tallies(t *testing.T, db store.DB) {
 		if err != nil || open != 1 || fixed != 1 {
 			t.Errorf("mistakes %d %d %v", open, fixed, err)
 		}
+		pa, err := tx.MistakePattern(ctx, u.ID, "a")
+		if err != nil {
+			return err
+		}
+		for _, kind := range []string{"error", "error", "correct_use"} {
+			if err := tx.CreateMistakeEvent(ctx, store.MistakeEvent{ID: uuid.New(), PatternID: pa.ID, SessionID: s2.ID, Kind: kind, CreatedAt: at}); err != nil {
+				return err
+			}
+		}
+		a2, err := tx.SessionActivity(ctx, s2.ID)
+		if err != nil || a2 != (store.SessionActivity{Words: 3, Reviews: 3, Mistakes: 2}) {
+			t.Errorf("activity %+v %v", a2, err)
+		}
+		if a1, err := tx.SessionActivity(ctx, s1.ID); err != nil || a1 != (store.SessionActivity{}) {
+			t.Errorf("empty session activity %+v %v", a1, err)
+		}
 		return nil
 	})
 }

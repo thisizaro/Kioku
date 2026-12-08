@@ -103,6 +103,10 @@ type SessionRow struct {
 // ReviewTally counts graded reviews.
 type ReviewTally struct{ Count, Recalled, Hinted int }
 
+// SessionActivity counts what one lesson saved: words first met in it, reviews graded in it
+// and mistakes (errors, not correct uses) logged in it.
+type SessionActivity struct{ Words, Reviews, Mistakes int }
+
 // WordTally counts words.
 type WordTally struct{ Total, AddedSince, Mature, Learning int }
 
@@ -154,16 +158,16 @@ type MistakePattern struct {
 	Status       string
 	FirstSeenAt  time.Time
 	LastSeenAt   time.Time
-}
-
-// MistakeEvent is one observation of a pattern.
-type MistakeEvent struct {
 
 	// LastCorrectAt and LastCorrectSessionID mark the latest correct use that counted toward
 	// fixing the pattern (zero when none has since the last error). They let the "three
 	// different days, once per lesson" rule be applied without scanning events.
 	LastCorrectAt        time.Time
 	LastCorrectSessionID uuid.UUID
+}
+
+// MistakeEvent is one observation of a pattern.
+type MistakeEvent struct {
 	ID        uuid.UUID
 	PatternID uuid.UUID
 	SessionID uuid.UUID
@@ -368,6 +372,8 @@ type Tx interface {
 	// SessionRows returns the user's finished sessions with local dates from..to, oldest first.
 	SessionRows(ctx context.Context, userID uuid.UUID, from, to domain.Date) ([]SessionRow, error)
 	ReviewTally(ctx context.Context, userID uuid.UUID, since time.Time) (ReviewTally, error)
+	// SessionActivity counts what the session saved; a session with nothing is all zeros.
+	SessionActivity(ctx context.Context, sessionID uuid.UUID) (SessionActivity, error)
 	WordTally(ctx context.Context, userID uuid.UUID, since time.Time, matureStability float64) (WordTally, error)
 	// MistakeTally counts active or improving patterns, and patterns fixed and last seen since.
 	MistakeTally(ctx context.Context, userID uuid.UUID, since time.Time) (open, fixedSince int, err error)
