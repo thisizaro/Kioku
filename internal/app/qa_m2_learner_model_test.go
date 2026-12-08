@@ -60,7 +60,9 @@ func qaMistakesCrossUser(t *testing.T, db store.DB) {
 	clk.add(time.Minute)
 	bs := niDe
 	bs.Description = "B's own description"
-	gotB, err := l.LogMistakes(ctx, b.ID, "", []MistakeInput{bs, bs})
+	bs2 := bs
+	bs2.Wrong = "公園に遊びます" // the same sentence twice in one lesson would count once
+	gotB, err := l.LogMistakes(ctx, b.ID, "", []MistakeInput{bs, bs2})
 	if err != nil {
 		t.Fatal(err)
 	}

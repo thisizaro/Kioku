@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/thisizaro/kioku/internal/domain"
+	"github.com/thisizaro/kioku/internal/japanese"
 	"github.com/thisizaro/kioku/internal/store"
 )
 
@@ -97,6 +98,17 @@ func (l *Lessons) logIn(ctx context.Context, tx store.Tx, user store.User, ses s
 		if p.LastCorrectSessionID != uuid.Nil {
 			state.LastSession = p.LastCorrectSessionID.String()
 		}
+		if kind == "error" && exists && in.Wrong != "" {
+			dup, err := alreadyLogged(ctx, tx, ses.ID, p.ID, in.Wrong)
+			if err != nil {
+				return nil, err
+			}
+			if dup {
+				out = append(out, MistakeResult{PatternKey: p.Key, Status: p.Status, Errors: p.Errors, Streak: p.Streak,
+					Changed: "ignored", Problem: "already saved in this lesson"})
+				continue
+			}
+		}
 		changed := state.Apply(kind, exists, now, loc, ses.ID.String())
 		if changed == "ignored" {
 			out = append(out, MistakeResult{PatternKey: in.PatternKey, Changed: changed})
@@ -134,6 +146,24 @@ func (l *Lessons) logIn(ctx context.Context, tx store.Tx, user store.User, ses s
 		out = append(out, MistakeResult{PatternKey: p.Key, Status: p.Status, Errors: p.Errors, Streak: p.Streak, Changed: changed})
 	}
 	return out, nil
+}
+
+// alreadyLogged reports whether this lesson already recorded the same wrong sentence for the
+// pattern. Claude may log an error mid-lesson and send it again in end_session; only an
+// instruction stopped that from counting twice. Spacing, case and edge punctuation do not make
+// a sentence new (japanese.NormalizeSurface).
+func alreadyLogged(ctx context.Context, tx store.Tx, sessionID, patternID uuid.UUID, wrong string) (bool, error) {
+	seen, err := tx.SessionErrorWrongs(ctx, sessionID, patternID)
+	if err != nil {
+		return false, err
+	}
+	want := japanese.NormalizeSurface(wrong)
+	for _, s := range seen {
+		if japanese.NormalizeSurface(s) == want {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // focus reads the patterns to work on and the keys Claude should reuse.

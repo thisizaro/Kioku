@@ -676,6 +676,16 @@ func (t tx) SaveMistakePattern(ctx context.Context, p store.MistakePattern) erro
 	return wrap("save mistake", err)
 }
 
+func (t tx) SessionErrorWrongs(ctx context.Context, sessionID, patternID uuid.UUID) ([]string, error) {
+	rows, err := t.Query(ctx, `SELECT wrong FROM mistake_events
+		WHERE session_id = $1 AND pattern_id = $2 AND kind = 'error' AND wrong IS NOT NULL ORDER BY wrong`, sessionID, patternID)
+	if err != nil {
+		return nil, wrap("session error wrongs", err)
+	}
+	out, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	return out, wrap("session error wrongs", err)
+}
+
 func (t tx) CreateMistakeEvent(ctx context.Context, e store.MistakeEvent) error {
 	if store.HasNUL(e.Wrong, e.Right) {
 		return store.ErrInvalidText

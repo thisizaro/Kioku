@@ -356,6 +356,9 @@ type Tx interface {
 	// SaveMistakePattern inserts the pattern or updates the one with its id.
 	SaveMistakePattern(ctx context.Context, p MistakePattern) error
 	CreateMistakeEvent(ctx context.Context, e MistakeEvent) error
+	// SessionErrorWrongs returns the wrong sentences of the error events one lesson recorded for a
+	// pattern, so a repeated error can be told from a new one.
+	SessionErrorWrongs(ctx context.Context, sessionID, patternID uuid.UUID) ([]string, error)
 	// FocusMistakes returns up to limit active or improving patterns: active first, then the
 	// most recently seen, then the most errors (ARCHITECTURE 9.5).
 	FocusMistakes(ctx context.Context, userID uuid.UUID, limit int) ([]MistakePattern, error)

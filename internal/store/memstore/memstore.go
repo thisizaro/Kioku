@@ -669,6 +669,20 @@ func (t *tx) SaveMistakePattern(ctx context.Context, p store.MistakePattern) err
 	return nil
 }
 
+func (t *tx) SessionErrorWrongs(ctx context.Context, sessionID, patternID uuid.UUID) ([]string, error) {
+	if err := t.check(ctx); err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, e := range t.data.events {
+		if e.SessionID == sessionID && e.PatternID == patternID && e.Kind == "error" && e.Wrong != "" {
+			out = append(out, e.Wrong)
+		}
+	}
+	slices.Sort(out)
+	return out, nil
+}
+
 func (t *tx) CreateMistakeEvent(ctx context.Context, e store.MistakeEvent) error {
 	if err := t.check(ctx); err != nil {
 		return err

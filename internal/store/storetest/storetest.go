@@ -1094,8 +1094,34 @@ func mistakes(t *testing.T, db store.DB) {
 		if _, err := tx.MistakePattern(ctx, u.ID, "nope"); !errors.Is(err, store.ErrNotFound) {
 			t.Errorf("unknown key: %v", err)
 		}
-		return tx.CreateMistakeEvent(ctx, store.MistakeEvent{ID: uuid.New(), PatternID: got.ID, SessionID: ses.ID,
-			Kind: "error", Wrong: "学校に勉強", Right: "学校で勉強", CreatedAt: at})
+		if err := tx.CreateMistakeEvent(ctx, store.MistakeEvent{ID: uuid.New(), PatternID: got.ID, SessionID: ses.ID,
+			Kind: "error", Wrong: "学校に勉強", Right: "学校で勉強", CreatedAt: at}); err != nil {
+			return err
+		}
+		// A correct use and an error without a sentence are not listed.
+		for _, e := range []store.MistakeEvent{{Kind: "correct_use", Wrong: "x"}, {Kind: "error"}} {
+			e.ID, e.PatternID, e.SessionID, e.CreatedAt = uuid.New(), got.ID, ses.ID, at
+			if err := tx.CreateMistakeEvent(ctx, e); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	inTx(t, db, func(ctx context.Context, tx store.Tx) error {
+		got, err := tx.MistakePattern(ctx, u.ID, "active-new")
+		if err != nil {
+			return err
+		}
+		if w, err := tx.SessionErrorWrongs(ctx, ses.ID, got.ID); err != nil || !slices.Equal(w, []string{"学校に勉強"}) {
+			t.Errorf("session error wrongs %v %v", w, err)
+		}
+		if w, err := tx.SessionErrorWrongs(ctx, uuid.New(), got.ID); err != nil || len(w) != 0 {
+			t.Errorf("another session: %v %v", w, err)
+		}
+		if w, err := tx.SessionErrorWrongs(ctx, ses.ID, pats[0].ID); err != nil || len(w) != 0 {
+			t.Errorf("another pattern: %v %v", w, err)
+		}
+		return nil
 	})
 	inTx(t, db, func(ctx context.Context, tx store.Tx) error {
 		focus, err := tx.FocusMistakes(ctx, u.ID, 3)

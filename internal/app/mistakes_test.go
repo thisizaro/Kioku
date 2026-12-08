@@ -17,6 +17,7 @@ func mistakeSuite(t *testing.T, open func(*testing.T) store.DB) {
 		"first error needs words": mistakesNeedDescription,
 		"focus in the bundle":     mistakesInBundle,
 		"in end_session":          mistakesInEnd,
+		"same error twice":        mistakesSameErrorTwice,
 		"fix needs three days":    mistakesNeedThreeDays,
 		"local midnight":          mistakesLocalMidnight,
 	} {
@@ -65,7 +66,8 @@ func mistakesLogAndFix(t *testing.T, db store.DB) {
 func mistakesTwiceInALesson(t *testing.T, db store.DB) {
 	l, _, u := seededLearner(t, db)
 	second := niDe
-	second.Description = "" // known by then
+	second.Description = ""  // known by then
+	second.Wrong = "公園に遊びます" // a different sentence; the same one would count once
 	r := logM(t, l, u, niDe, second)
 	if len(r) != 2 || r[1].Errors != 2 || r[1].Changed != "updated" {
 		t.Errorf("%+v", r)
@@ -150,5 +152,41 @@ func mistakesLocalMidnight(t *testing.T, db store.DB) {
 	clk.set("2026-12-09T00:10:00")
 	if r := logM(t, l, u, correctUse()); r[0].Streak != 2 {
 		t.Errorf("next local day: %+v", r)
+	}
+}
+
+// An error logged mid-lesson and sent again in end_session is one error, not two. The same
+// pattern with another wrong sentence, or in another lesson, still counts.
+func mistakesSameErrorTwice(t *testing.T, db store.DB) {
+	ctx := context.Background()
+	l, clk, u := seededLearner(t, db)
+	if r := logM(t, l, u, niDe); r[0].Changed != "new" || r[0].Errors != 1 {
+		t.Fatalf("%+v", r)
+	}
+	// The same wrong sentence, written with different spacing and punctuation, is the same error.
+	again := niDe
+	again.Wrong = " 学校に勉強します。"
+	if r := logM(t, l, u, again); r[0].Changed != "ignored" || r[0].Problem != "already saved in this lesson" || r[0].Errors != 1 {
+		t.Errorf("repeat: %+v", r)
+	}
+	clk.add(time.Minute)
+	other := niDe
+	other.Wrong = "図書館に勉強します"
+	in := lessonInput("")
+	in.Mistakes = []MistakeInput{niDe, other}
+	e, err := l.End(ctx, u.ID, in)
+	if err != nil || len(e.Mistakes) != 2 {
+		t.Fatalf("%+v %v", e, err)
+	}
+	if e.Mistakes[0].Changed != "ignored" || e.Mistakes[0].Problem != "already saved in this lesson" || e.Mistakes[0].Errors != 1 {
+		t.Errorf("end_session repeat: %+v", e.Mistakes[0])
+	}
+	if e.Mistakes[1].Changed != "updated" || e.Mistakes[1].Errors != 2 || e.Saved.Mistakes != 1 {
+		t.Errorf("a different sentence must count: %+v saved %d", e.Mistakes[1], e.Saved.Mistakes)
+	}
+	// A new lesson starts fresh: the same sentence counts again.
+	clk.add(time.Hour)
+	if r := logM(t, l, u, niDe); r[0].Changed != "updated" || r[0].Errors != 3 {
+		t.Errorf("next lesson: %+v", r)
 	}
 }
