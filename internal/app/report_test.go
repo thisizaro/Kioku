@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -16,6 +17,7 @@ func reportSuite(t *testing.T, open func(*testing.T) store.DB) {
 	for name, f := range map[string]func(*testing.T, store.DB){
 		"tally":    reportTally,
 		"one day":  reportOneDay,
+		"answers":  reportAnswers,
 		"no users": reportNoUsers,
 	} {
 		t.Run(name, func(t *testing.T) { f(t, open(t)) })
@@ -67,6 +69,57 @@ func reportTally(t *testing.T, db store.DB) {
 	if err != nil || p.From != r.From || p.To != r.To || p.Sessions != r.Finished || p.Minutes != r.Minutes ||
 		p.Words.AddedSince != r.WordsAdded || p.Reviews != r.Reviews {
 		t.Errorf("progress %+v disagrees with the report %+v (%v)", p, r, err)
+	}
+}
+
+// The report shows up to 5 of the newest reviews in the window that kept the learner's answer,
+// so the learner can check Claude's grades.
+func reportAnswers(t *testing.T, db store.DB) {
+	ctx := context.Background()
+	l, clk, u := seededLearner(t, db)
+	words := []string{"一", "二", "三", "四", "五", "六", "七"}
+	var in []WordInput
+	for _, w := range words {
+		in = append(in, WordInput{Word: w, Reading: "いち", Meaning: "m"})
+	}
+	clk.set("2026-12-01T19:00:00")
+	if _, err := l.Words.Add(ctx, u.ID, "", in); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Sessions.End(ctx, u.ID, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	// One review per day from 2026-12-02: the first is before the 7-day window, the fourth has no answer.
+	for i, w := range words {
+		clk.set("2026-12-0" + string(rune('2'+i)) + "T19:00:00")
+		answer := "答え" + w
+		if i == 3 {
+			answer = ""
+		}
+		res := []string{"recalled", "recalled_with_hint", "failed"}[i%3]
+		if _, err := l.Reviews.Record(ctx, u.ID, "", []ReviewInput{{Word: w, Result: res, Answer: answer}}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := l.Sessions.End(ctx, u.ID, "", nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	clk.set("2026-12-09T20:00:00")
+	got, err := WeeklyReport(ctx, db, clk.Now(), 7)
+	if err != nil || len(got) != 1 {
+		t.Fatalf("%v %v", got, err)
+	}
+	want := []ReportAnswer{{"七", "答え七", "recalled"}, {"六", "答え六", "failed"}, {"五", "答え五", "recalled_with_hint"},
+		{"三", "答え三", "failed"}, {"二", "答え二", "recalled_with_hint"}}
+	if !slices.Equal(got[0].Answers, want) {
+		t.Errorf("answers %+v, want %+v", got[0].Answers, want)
+	}
+	// A shorter window drops the older ones.
+	for days, n := range map[int]int{2: 1, 1: 0} {
+		short, err := WeeklyReport(ctx, db, clk.Now(), days)
+		if err != nil || len(short) != 1 || len(short[0].Answers) != n {
+			t.Errorf("%d-day window: %+v %v", days, short, err)
+		}
 	}
 }
 

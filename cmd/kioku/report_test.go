@@ -145,6 +145,61 @@ func TestReport(t *testing.T) {
 	}
 }
 
+// The learner can check Claude's grades: the newest answers appear as "word: answer (grade)".
+func TestReportShowsAnswers(t *testing.T) {
+	ctx := context.Background()
+	db := memstore.New()
+	u := store.User{ID: uuid.New(), DisplayName: "Aranya", Timezone: "Asia/Kolkata", CreatedAt: now.Add(-30 * 24 * time.Hour)}
+	ist, _ := domain.Location(u.Timezone)
+	s := store.Session{ID: uuid.New(), UserID: u.ID, Status: store.SessionOpen, Mode: "text", StartedAt: now.Add(-3 * time.Hour),
+		LastActivityAt: now.Add(-3 * time.Hour), LocalDate: domain.LocalDate(now, ist)}
+	err := db.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		if err := tx.CreateUser(ctx, u); err != nil {
+			return err
+		}
+		if err := tx.CreateSession(ctx, s); err != nil {
+			return err
+		}
+		for i, r := range []struct{ word, answer, result string }{{"探す", "さがす", "recalled"}, {"便利", "べんり", "failed"}, {"毎日", "", "recalled"}} {
+			at := now.Add(-time.Duration(3-i) * time.Hour)
+			w := store.Word{ID: uuid.New(), UserID: u.ID, Surface: r.word, SurfaceNorm: r.word, Reading: "r", ReadingNorm: "r", Meaning: "m",
+				Source: "conversation", Encounters: 1, FirstSessionID: s.ID, CreatedAt: at, UpdatedAt: at}
+			if _, _, err := tx.UpsertWord(ctx, w, at); err != nil {
+				return err
+			}
+			c := store.Card{ID: uuid.New(), UserID: u.ID, WordID: w.ID, Due: now, State: 2, Stability: 3, LastReview: at}
+			if err := tx.CreateCard(ctx, c); err != nil {
+				return err
+			}
+			if err := tx.CreateReviewLog(ctx, store.ReviewLog{ID: uuid.New(), UserID: u.ID, CardID: c.ID, Result: r.result, Mode: "production",
+				Rating: 3, Answer: r.answer, ReviewedAt: at, State: 2, Due: now, Stability: 3}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := writeReport(ctx, db, now, 7, &out); err != nil {
+		t.Fatal(err)
+	}
+	got := out.String()
+	want := "  answers to check, newest first:\n    便利: べんり (failed)\n    探す: さがす (recalled)\n"
+	if !strings.Contains(got, want) {
+		t.Errorf("report lacks %q:\n%s", want, got)
+	}
+	if strings.Contains(got, "毎日") {
+		t.Errorf("a review without an answer is listed:\n%s", got)
+	}
+	// Without any answer there is no section.
+	var quiet bytes.Buffer
+	if err := writeReport(ctx, memstore.New(), now, 7, &quiet); err != nil || strings.Contains(quiet.String(), "answers to check") {
+		t.Errorf("%v\n%s", err, quiet.String())
+	}
+}
+
 func TestReportShareRoundsDown(t *testing.T) {
 	// 89.6 % must not read as the 90 % target.
 	if got := share(43, 48); got != "43 of 48 (89%; the target is 90% or more)" {

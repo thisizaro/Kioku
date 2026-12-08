@@ -46,8 +46,9 @@ func report(ctx context.Context, args []string, getenv func(string) string, out 
 	return writeReport(ctx, db, time.Now(), *days, out)
 }
 
-// writeReport prints, per learner, the last days in the learner's time zone. It prints counts
-// only: no summaries, words or other text the learner said. The counting is app.WeeklyReport.
+// writeReport prints, per learner, the last days in the learner's time zone. It prints counts,
+// and up to 5 recent answers with Claude's grade so the learner can check the grading (DEC-0048);
+// no summaries or other lesson text. The counting is app.WeeklyReport.
 func writeReport(ctx context.Context, db store.DB, now time.Time, days int, out io.Writer) error {
 	reports, err := app.WeeklyReport(ctx, db, now, days)
 	if err != nil {
@@ -67,6 +68,12 @@ func writeReport(ctx context.Context, db store.DB, now time.Time, days int, out 
 		fmt.Fprintf(&b, "  words added:            %d\n", r.WordsAdded)
 		fmt.Fprintf(&b, "  reviews:                %d\n", r.Reviews)
 		fmt.Fprintf(&b, "  open mistake patterns:  %d\n", r.OpenMistakes)
+		if len(r.Answers) > 0 {
+			b.WriteString("  answers to check, newest first:\n")
+			for _, a := range r.Answers {
+				fmt.Fprintf(&b, "    %s: %s (%s)\n", a.Word, a.Answer, a.Result)
+			}
+		}
 	}
 	b.WriteString("\nTool error rate and latency are only in the server logs, one tool_call line per call with ok and\n" +
 		"duration_ms. In Cloud Logging, filter with:\n" +
