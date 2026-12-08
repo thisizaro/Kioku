@@ -45,6 +45,29 @@ func TestInstructionsNameOnlyRealTools(t *testing.T) {
 	}
 }
 
+// Team decisions for M4: a voice lesson must survive the learner hanging up, so saving happens
+// during the lesson in every mode; a beginner is asked about hiragana before anything else.
+func TestInstructionsKeepLessonsSafeAndStartBeginnersRight(t *testing.T) {
+	flat := strings.Join(strings.Fields(instructions), " ")
+	for _, banned := range []string{"keep tool calls to start_session and end_session"} {
+		if strings.Contains(flat, banned) {
+			t.Errorf("instructions still say %q", banned)
+		}
+	}
+	for _, want := range []string{
+		"In every mode, including voice, save during the lesson",
+		"Never send a mistake again in `end_session`",
+		"Can you read hiragana?",
+		"Saved",
+		"different days",
+		"cannot hear",
+	} {
+		if !strings.Contains(flat, want) {
+			t.Errorf("instructions do not say %q", want)
+		}
+	}
+}
+
 func TestInitializeSendsTheInstructions(t *testing.T) {
 	cs, _, _, _ := lessonServer(t)
 	if got := cs.InitializeResult().Instructions; got != instructions || !strings.HasPrefix(got, "# Kioku") {
