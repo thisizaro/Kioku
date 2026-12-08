@@ -568,6 +568,7 @@ type StartOut struct {
 	KnownPatternKeys []string          `json:"known_pattern_keys"`
 	Stats            StatsOut          `json:"stats"`
 	Course           *CourseOut        `json:"course"`
+	GradingWarning   string            `json:"grading_warning,omitempty" jsonschema:"present only when nearly all recent reviews were graded recalled; grade more strictly"`
 }
 
 // AddedOut is a new word.
@@ -969,7 +970,7 @@ func startOut(b app.Bundle) StartOut {
 		Reviews:       ReviewsOut{DueTotal: b.Reviews.DueTotal, Items: []ReviewItemOut{}},
 		FocusMistakes: []FocusMistakeOut{}, KnownPatternKeys: orEmpty(b.KnownPatternKeys),
 		Stats:  StatsOut{WordsTotal: b.Stats.WordsTotal, WordsMature: b.Stats.WordsMature, SessionsTotal: b.Stats.SessionsTotal, MinutesLast7d: b.Stats.MinutesLast7d},
-		Course: courseOut(b.Course),
+		Course: courseOut(b.Course), GradingWarning: b.GradingWarning,
 	}
 	if s := b.LastSession; s != nil {
 		ls := &LastSessionOut{Date: s.Date.String(), DaysAgo: s.DaysAgo, Summary: s.Summary, NextPlan: s.NextPlan, GoodSentences: orEmpty(s.GoodSentences)}

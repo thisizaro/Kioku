@@ -97,6 +97,24 @@ type Bundle struct {
 	KnownPatternKeys []string
 	Stats            BundleStats
 	Course           *CourseUnit // nil without an unfinished plan
+	GradingWarning   string      // set when nearly every recent review was graded "recalled"; empty otherwise
+}
+
+const (
+	gradingDays    = 14 // local days, today included
+	gradingMin     = 20 // graded reviews needed before the pass rate means anything
+	gradingPercent = 95 // warn when more than this share was recalled without help
+)
+
+// gradingWarning is Claude's cue to grade more strictly. Claude grades its own lessons, so a
+// run of "recalled" is a sign of generous grading, and generous grades space words too far.
+// Hinted reviews do not count as recalled.
+func gradingWarning(t store.ReviewTally) string {
+	if t.Count < gradingMin || t.Recalled*100 <= gradingPercent*t.Count {
+		return ""
+	}
+	pct := (t.Recalled*100 + t.Count/2) / t.Count
+	return fmt.Sprintf("Grading check: %d%% of reviews in %d days were recalled without help; grade strictly.", pct, gradingDays)
 }
 
 // Start opens or resumes a lesson and returns its context bundle. maxReviews, 0 to 30,
@@ -189,6 +207,12 @@ func (l *Lessons) fill(ctx context.Context, tx store.Tx, userID uuid.UUID, ses s
 	if err != nil {
 		return err
 	}
+	_, since := window(today, gradingDays, loc)
+	tally, err := tx.ReviewTally(ctx, user.ID, since)
+	if err != nil {
+		return err
+	}
+	b.GradingWarning = gradingWarning(tally)
 	b.Stats = BundleStats{WordsTotal: st.Words, WordsMature: st.MatureWords, SessionsTotal: st.Sessions, MinutesLast7d: st.MinutesSince}
 	return nil
 }

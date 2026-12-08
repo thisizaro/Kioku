@@ -107,6 +107,10 @@ func (f textFormat) render(b app.Bundle) string {
 		line("First lesson: no history yet.")
 	}
 
+	if b.GradingWarning != "" {
+		line("%s", b.GradingWarning)
+	}
+
 	r := b.Reviews
 	if len(r.Items) == 0 {
 		line("Due for review: none (%d due in total).", r.DueTotal)

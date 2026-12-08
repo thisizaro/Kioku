@@ -1478,6 +1478,10 @@
             "array"
           ]
         },
+        "grading_warning": {
+          "description": "present only when nearly all recent reviews were graded recalled; grade more strictly",
+          "type": "string"
+        },
         "known_pattern_keys": {
           "items": {
             "type": "string"

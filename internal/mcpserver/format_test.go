@@ -1,6 +1,7 @@
 package mcpserver
 
 import (
+	"encoding/json"
 	"flag"
 	"os"
 	"strings"
@@ -106,6 +107,29 @@ func TestStartTextShowsTheCourse(t *testing.T) {
 	b.Course = nil
 	if strings.Contains(StartText(b), "Course") {
 		t.Error("a course line without a plan")
+	}
+}
+
+// The grading warning appears only when the bundle has one.
+func TestStartTextGradingWarning(t *testing.T) {
+	const warn = "Grading check: 96% of reviews in 14 days were recalled without help; grade strictly."
+	b := seededBundle()
+	if text := StartText(b); strings.Contains(text, "Grading check") {
+		t.Errorf("a warning without one in the bundle:\n%s", text)
+	}
+	if got := startOut(b).GradingWarning; got != "" {
+		t.Errorf("structured warning %q", got)
+	}
+	b.GradingWarning = warn
+	if text := StartText(b); !strings.Contains(text, "\n"+warn+"\n") {
+		t.Errorf("want %q in:\n%s", warn, text)
+	}
+	if got := startOut(b).GradingWarning; got != warn {
+		t.Errorf("structured warning %q", got)
+	}
+	raw, err := json.Marshal(startOut(seededBundle()))
+	if err != nil || strings.Contains(string(raw), "grading_warning") {
+		t.Errorf("an empty warning must be omitted: %s %v", raw, err)
 	}
 }
 
