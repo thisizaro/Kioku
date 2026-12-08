@@ -61,6 +61,11 @@ func TestInstructionsKeepLessonsSafeAndStartBeginnersRight(t *testing.T) {
 		"Saved",
 		"different days",
 		"cannot hear",
+		"Each checkpoint reuses grammar and phrases from earlier units",
+		"log a pattern only if the error repeats",
+		"Once a month, give the same task",
+		"save the starter plan below with `set_course_plan` without asking for a deadline",
+		"you are too generous",
 	} {
 		if !strings.Contains(flat, want) {
 			t.Errorf("instructions do not say %q", want)
