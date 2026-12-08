@@ -56,7 +56,8 @@ var errUsage = errors.New(`usage:
   kioku token rotate --user ID --label claude-connector|dashboard
   kioku token revoke --user ID --label claude-connector|dashboard
   kioku report [--days N]           (N from 1 to 365, default 7)
-  kioku export --user ID [--out FILE]`)
+  kioku export --user ID [--out FILE]
+  kioku doctor [--url URL]          (checks your setup; URL defaults to PUBLIC_BASE_URL)`)
 
 // run executes one command. Command output, which can hold new tokens, goes to out; logs go
 // to logs, so a token never reaches a log stream. Failures other than usage errors are logged
@@ -73,6 +74,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, out, lo
 		err = migrate(ctx, strings.TrimPrefix(command, "migrate "), getenv, logs)
 	case args[0] == "report":
 		err = report(ctx, args[1:], getenv, out)
+	case args[0] == "doctor":
+		err = runDoctor(ctx, args[1:], getenv, out)
 	case args[0] == "export":
 		err = export(ctx, args[1:], getenv, out)
 	case len(args) >= 2 && slices.Contains([]string{"user create", "token rotate", "token revoke"}, args[0]+" "+args[1]):

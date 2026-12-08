@@ -116,6 +116,7 @@ kioku token rotate --user ID --label claude-connector|dashboard
 kioku token revoke --user ID --label claude-connector|dashboard
 kioku report [--days N]           (N from 1 to 365, default 7)
 kioku export --user ID [--out FILE]
+kioku doctor [--url URL]          (checks your setup; URL defaults to PUBLIC_BASE_URL)
 ```
 
 - `migrate down` runs only against a local database.

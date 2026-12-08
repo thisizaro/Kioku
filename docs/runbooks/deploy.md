@@ -44,6 +44,8 @@ Know this first:
 
    Turn it off with `tailscale funnel --bg 8080 off`.
 
+   Check your setup: `docker compose run --rm kioku doctor` checks your settings, the database and the public address, and tells you what to fix.
+
 6. Add the connector URL in Claude: [connect-claude.md](connect-claude.md). Open the dashboard at `https://<machine>.<tailnet>.ts.net/app` (or `http://localhost:8080/app` on the same computer) and sign in with the dashboard token.
 
 Update to a new version with `git pull`, then `docker compose up -d --build --wait`; migrations run first. Stop with `docker compose down`; your data stays in the `kioku-data` volume (`down -v` deletes it). Back up with [backup-restore.md](backup-restore.md).
