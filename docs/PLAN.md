@@ -7,10 +7,10 @@ Live checklist. Agents update the Status block and tick tasks as they finish the
 | | |
 |---|---|
 | Current milestone | M4 Team improvements (trust, beginner start, free self-hosting) |
-| Current task | M4.6 kioku doctor and ARCHITECTURE notes; team review of the M4 chunk |
+| Current task | M4 built and reviewed; final team review (Vikram, Dev) |
 | Current branch | `m4-team-improvements` (from `m3-plan-progress`) |
-| Last green `make check` | 2026-12-09 ~06:30 IST, with `make test-integration` and `make cover`, on 7760531 |
-| Last updated | 2026-12-09 ~06:35 IST |
+| Last green `make check` | 2026-12-09 ~07:20 IST, with `make test-integration`, on c99f38a |
+| Last updated | 2026-12-09 ~07:25 IST |
 
 ## Morning report
 
@@ -35,16 +35,23 @@ Deferred by the team: Google sign-in, nudges (Sam wants them right after M4), ho
 - [x] M4.1 start_session says when the last lesson was saved and what it saved. 451635d, DEC-0050
 - [x] M4.4 Today page: "Speaking this week" is the headline, streak small, "Last lesson saved ..." line, a はじめまして first visit with one next step instead of zeros; login copy without CLI commands. bb6ff1d (app part in 451635d), DEC-0051
 - [x] M4.3b reviews carry the learner's own answer (migration 00006); start_session warns when over 95% of 14 days of reviews were recalled; the weekly report lists 5 answers to check. 3687c1d, 6d96a90, 7760531, DEC-0052
-- [ ] M4.6 `kioku doctor`, and "Changed by DEC" notes in ARCHITECTURE for migrations 00005 and 00006 and the new start_session fields
+- [x] M4.6 `kioku doctor`: checks configuration, the public address, the database and migrations, and `/healthz`, and says what to do next for each problem; never prints secrets. 93f8e39. Process note: its tests were written alongside the code, not proven red first.
+- [x] "Changed by DEC" notes in ARCHITECTURE (7.2, 9.5, 8.x tool contracts, 12.1, 15). 571f573
 
-**Gates on 7760531 (2026-12-09 ~06:30 IST):** `make check` green (lint, unit tests, govulncheck: no vulnerabilities, check-decisions OK with 66 entries); `make test-integration` green in all 15 packages including e2e; `make cover`: domain 100%, srs 95.8%, japanese 100%, app 89.5%, total 88.6%.
+**Team reviews of this chunk** (full text in `.team/2026-12-09-startup-team.md`):
+- Tanaka-sensei (instructions): four important findings, all fixed in d0e14c8: checkpoints reuse earlier grammar; a failed checkpoint logs a pattern only if the error repeats; the 95% warning tells Claude what to do; a fixed monthly task for month-to-month comparison. Minors applied too (katakana shown, not tested, until unit 4; suggest a real person monthly).
+- Mei Lin (dashboard and first run): fixed in 3132119, d0e14c8 and c99f38a: first visit has no dead-end cards; Claude saves the kana plan in the first lesson; big number with a small label, "No speaking yet this week" at zero; the saved line drops zero counts and says "today 19:42"; login hint points to a new README "Token rotation" section; "Use it" moved to the top of the README. Still open: her full stopwatch (clone to the first "Saved.") needs a Tailscale account and a real lesson, so it is in "For you in the morning".
+
+**Gates on c99f38a (2026-12-09 ~07:20 IST):** `make check` green (lint, unit tests, govulncheck, check-decisions OK); `make test-integration` green in all 15 packages including e2e. Coverage last measured on 7760531: domain 100%, srs 95.8%, japanese 100%, app 89.5%, total 88.6%.
 
 **Note on running gates here:** `govulncheck` lives in `~/go/bin`, which is not on the default PATH in this shell; `export PATH="$PATH:$HOME/go/bin"` first.
 
 **For you in the morning**
 
-1. Try it: follow "Self-host with Docker and Tailscale Funnel" in docs/runbooks/deploy.md (needs a free Tailscale account), then add the connector in Claude.
-2. Review proposed decisions DEC-0048 onward: `scripts/decision.sh list proposed`.
+1. Try it, with a stopwatch (Mei's test): from `git pull` to Claude saying "Saved." in your first lesson. Follow "Self-host with Docker and Tailscale Funnel" in docs/runbooks/deploy.md (needs a free Tailscale account), run `docker compose run --rm kioku doctor`, then add the connector in Claude ([connect-claude.md](runbooks/connect-claude.md)). Write the time under "Acceptance runs". Your existing local data is in the `kioku-local` Postgres on port 55432, not in the new compose stack; start fresh or ask for a migration step.
+2. In a voice lesson, check the pauses when Claude saves mid-lesson are acceptable (Vikram: test before arguing about it).
+3. Review proposed decisions DEC-0048 to DEC-0052 and incident INC-0014: `scripts/decision.sh list proposed`.
+4. Open a pull request for `m4-team-improvements` (stacked on `m3-plan-progress`).
 
 ## Needs the maintainer
 
