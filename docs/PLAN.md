@@ -6,11 +6,40 @@ Live checklist. Agents update the Status block and tick tasks as they finish the
 
 | | |
 |---|---|
-| Current milestone | M3 Plan, progress, dashboard |
-| Current task | M3 close: reviews running |
-| Current branch | `m3-plan-progress` (from `m2-learner-model`) |
-| Last green `make check` | 2026-12-02 15:38 IST, with `make test-integration`, on fba27f2 |
-| Last updated | 2026-12-02 15:39 IST, all M3 agent tasks done; milestone reviews running |
+| Current milestone | M4 Team improvements (trust, beginner start, free self-hosting) |
+| Current task | M4.3 honest grading and M4.4 Today page (two implementers running) |
+| Current branch | `m4-team-improvements` (from `m3-plan-progress`) |
+| Last green `make check` | 2026-12-09 04:50 IST, on b615105 |
+| Last updated | 2026-12-09 05:10 IST |
+
+## Morning report
+
+Overnight 2026-12-09, from 04:16 IST. The maintainer handed product direction to a five-person team (Vikram, product engineer and ex-teacher; Tanaka-sensei, Japanese teacher; Sam, beginner learner; Mei Lin, product designer; Dev Rao, distribution engineer). The lead (Claude) builds; the team oversees and reviews. Full discussions, word for word: `.team/2026-12-08-first-panel.md` and `.team/2026-12-09-startup-team.md` (git-ignored, local only).
+
+**What the team decided (DEC-0048, DEC-0049).** Trust before growth. M4 in order:
+
+1. Lessons never get lost: save during voice lessons too, "last lesson saved at" in start_session and on Today.
+2. A 60-second first lesson ("Can you read hiragana?") and a four-unit kana starter plan.
+3. Honest grading: a mistake is fixed only after correct uses on three different days; store the learner's answer with each review; warn when the pass rate stays above 95 percent.
+4. Today page and login a learner can act on: speaking minutes big, streak small, a first-visit state, no CLI commands on the login page.
+5. Run it free: one `docker compose up` plus Tailscale Funnel; Apache-2.0 licence.
+6. `kioku doctor`, if time allows.
+
+Deferred by the team: Google sign-in, nudges (Sam wants them right after M4), hosted Render plus Neon, release pipelines, shareable cards. Never: a pronunciation score (Kioku cannot hear audio).
+
+**Built so far**
+
+- [x] M4.1/M4.2 instructions: save during the lesson in every mode and say "Saved.", never resend a logged mistake, 60-second first lesson, kana starter plan, strict grading, no pronunciation judgements. b615105
+- [x] M4.5 free self-hosting: `compose.yaml` (Postgres, one-shot migrate, server), Tailscale Funnel runbook in docs/runbooks/deploy.md (Cloud Run marked paused), Apache-2.0 LICENSE, README "Use it". Timed once: 77 s from `docker compose up` to a created user and green health checks. f010f3e
+- [ ] M4.3 mistake fixed only after three different days; last-lesson-saved in start_session (implementer running)
+- [ ] M4.4 Today page and login copy (implementer running)
+- [ ] M4.3b learner answer stored per review, pass-rate warning, weekly report sample
+- [ ] M4.6 `kioku doctor`
+
+**For you in the morning**
+
+1. Try it: follow "Self-host with Docker and Tailscale Funnel" in docs/runbooks/deploy.md (needs a free Tailscale account), then add the connector in Claude.
+2. Review proposed decisions DEC-0048 onward: `scripts/decision.sh list proposed`.
 
 ## Needs the maintainer
 
