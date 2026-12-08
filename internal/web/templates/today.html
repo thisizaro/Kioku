@@ -4,7 +4,8 @@
 {{if .SavedLine}}<p class="saved">{{.SavedLine}}</p>{{end}}
 {{if .Returning}}
 <section class="card hero">
-  <p class="big"><span class="num">Speaking this week: {{.SpeakingMinutes}} min</span></p>
+  {{if .SpeakingMinutes}}<p class="big"><span class="num">{{.SpeakingMinutes}} min</span> <span class="label">speaking this week</span></p>
+  {{else}}<p class="big"><span class="label">No speaking yet this week</span></p>{{end}}
   <p class="muted">Streak {{.Streak.Current}}{{if .Streak.PracticedToday}} · practised today{{end}} · longest {{.Streak.Longest}}</p>
 </section>
 <section class="stats pair">
@@ -23,16 +24,14 @@
   <div class="bar" role="img" aria-label="{{.WordsAdded}} of {{.WordsTarget}} words"><span class="w{{pct .WordsAdded .WordsTarget}}"></span></div>
   <p>{{.WordsAdded}} of {{.WordsTarget}} words · {{if eq .Pace "behind"}}{{.WeeksBehind}} week(s) behind{{else if eq .Pace "ahead"}}ahead{{else}}on track{{end}}</p>
 </section>
-{{else}}
+{{else}}{{if .Returning}}
 <section class="card"><p>No course plan yet. Ask Claude to design one with you.</p></section>
-{{end}}
+{{end}}{{end}}
 {{with .Last}}
 <section class="card">
   <h2>Last lesson, {{ago .DaysAgo}}</h2>
   <p>{{.Summary}}</p>
   {{if .NextPlan}}<p><strong>Next:</strong> {{.NextPlan}}</p>{{end}}
 </section>
-{{else}}
-<section class="card"><p>No lessons yet.</p></section>
 {{end}}
 {{end}}

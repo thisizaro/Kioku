@@ -22,7 +22,7 @@ type todayPage struct {
 }
 
 func todayOf(v app.TodayView) todayPage {
-	p := todayPage{TodayView: v, Returning: v.Last != nil, Greeting: "はじめまして", SavedLine: savedLine(v.Saved)}
+	p := todayPage{TodayView: v, Returning: v.Last != nil, Greeting: "はじめまして", SavedLine: savedLine(v.Saved, v.Date)}
 	switch {
 	case p.Returning:
 		p.Greeting = "おかえり"
@@ -43,13 +43,30 @@ func plural(n int, one, many string) string {
 	return fmt.Sprintf("%d %s", n, many)
 }
 
-// savedLine says when the latest lesson was saved and what it saved; empty for no lesson.
-func savedLine(s *app.SavedLesson) string {
+// savedLine says when the latest lesson was saved and what it saved, leaving out counts of
+// zero; empty for no lesson. today is the learner's date, so "today" and "yesterday" follow
+// their zone, not UTC.
+func savedLine(s *app.SavedLesson, today domain.Date) string {
 	if s == nil {
 		return ""
 	}
-	return fmt.Sprintf("Last lesson saved %s · %s · %s · %s", s.At.Format("Mon 15:04"),
-		plural(s.Words, "word", "words"), plural(s.Reviews, "review", "reviews"), plural(s.Mistakes, "mistake", "mistakes"))
+	day := s.At.Format("Mon")
+	switch today.Sub(domain.LocalDate(s.At, s.At.Location())) {
+	case 0:
+		day = "today"
+	case 1:
+		day = "yesterday"
+	}
+	parts := []string{fmt.Sprintf("Last lesson saved %s %s", day, s.At.Format("15:04"))}
+	for _, c := range []struct {
+		n         int
+		one, many string
+	}{{s.Words, "word", "words"}, {s.Reviews, "review", "reviews"}, {s.Mistakes, "mistake", "mistakes"}} {
+		if c.n > 0 {
+			parts = append(parts, plural(c.n, c.one, c.many))
+		}
+	}
+	return strings.Join(parts, " · ")
 }
 
 type wordsPage struct {

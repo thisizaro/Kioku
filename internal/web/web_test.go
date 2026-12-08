@@ -16,6 +16,7 @@ import (
 
 	"github.com/thisizaro/kioku/internal/app"
 	"github.com/thisizaro/kioku/internal/auth"
+	"github.com/thisizaro/kioku/internal/domain"
 	"github.com/thisizaro/kioku/internal/srs"
 	"github.com/thisizaro/kioku/internal/store/memstore"
 )
@@ -178,7 +179,7 @@ func TestPagesShowTheLearnersData(t *testing.T) {
 	seed(t, s)
 	c := s.login(t)
 	for path, wants := range map[string][]string{
-		"/app":                    {"おかえり, Aranya &lt;b&gt;", "Speaking this week:", "Streak", "Due today", "Ordered food.", "Last lesson, today", "No course plan yet", "Last lesson saved "},
+		"/app":                    {"おかえり, Aranya &lt;b&gt;", "speaking this week", "Streak", "Due today", "Ordered food.", "Last lesson, today", "No course plan yet", "Last lesson saved "},
 		"/app/words":              {"探す", "さがす", "convenient", "2 of 2"},
 		"/app/words?q=convenient": {"便利"},
 		"/app/words?filter=due":   {"Due"},
@@ -345,7 +346,7 @@ func TestTodayForAFirstVisit(t *testing.T) {
 			t.Errorf("no words: missing %q in %s", want, body)
 		}
 	}
-	for _, not := range []string{"おかえり", "Due today", "Due by tomorrow", "Speaking this week", "Last lesson saved", "Your first words"} {
+	for _, not := range []string{"おかえり", "Due today", "Due by tomorrow", "speaking this week", "No course plan yet", "No lessons yet", "Last lesson saved", "Your first words"} {
 		if strings.Contains(body, not) {
 			t.Errorf("no words: unexpected %q", not)
 		}
@@ -361,28 +362,60 @@ func TestTodayForAFirstVisit(t *testing.T) {
 
 func TestSavedLine(t *testing.T) {
 	ist := time.FixedZone("IST", 5*3600+1800)
-	at := time.Date(2026, 12, 8, 19, 42, 0, 0, ist)
+	at := time.Date(2026, 12, 8, 19, 42, 0, 0, ist) // a Tuesday
+	today := domain.LocalDate(at, ist)
 	for _, c := range []struct {
-		in   app.SavedLesson
-		want string
+		name  string
+		in    app.SavedLesson
+		today domain.Date
+		want  string
 	}{
-		{app.SavedLesson{At: at, Words: 3, Reviews: 12, Mistakes: 2}, "Last lesson saved Tue 19:42 · 3 words · 12 reviews · 2 mistakes"},
-		{app.SavedLesson{At: at, Words: 1, Reviews: 1, Mistakes: 1}, "Last lesson saved Tue 19:42 · 1 word · 1 review · 1 mistake"},
-		{app.SavedLesson{At: at}, "Last lesson saved Tue 19:42 · 0 words · 0 reviews · 0 mistakes"},
+		{"all, today", app.SavedLesson{At: at, Words: 3, Reviews: 12, Mistakes: 2}, today, "Last lesson saved today 19:42 · 3 words · 12 reviews · 2 mistakes"},
+		{"singular, yesterday", app.SavedLesson{At: at, Words: 1, Reviews: 1, Mistakes: 1}, today.AddDays(1), "Last lesson saved yesterday 19:42 · 1 word · 1 review · 1 mistake"},
+		{"zero parts dropped", app.SavedLesson{At: at, Reviews: 4}, today.AddDays(3), "Last lesson saved Tue 19:42 · 4 reviews"},
+		{"all zero", app.SavedLesson{At: at}, today, "Last lesson saved today 19:42"},
 	} {
-		if got := savedLine(&c.in); got != c.want {
-			t.Errorf("got %q want %q", got, c.want)
+		if got := savedLine(&c.in, c.today); got != c.want {
+			t.Errorf("%s: got %q want %q", c.name, got, c.want)
 		}
 	}
-	if savedLine(nil) != "" {
+	if savedLine(nil, today) != "" {
 		t.Error("no lesson, no line")
+	}
+}
+
+func TestHeroNumberAndLabel(t *testing.T) {
+	var b strings.Builder
+	for _, c := range []struct {
+		name string
+		v    app.TodayView
+		want []string
+		not  []string
+	}{
+		{"minutes", app.TodayView{Last: &app.LastSession{}, SpeakingMinutes: 12}, []string{`<span class="num">12 min</span>`, "speaking this week"}, []string{"No speaking yet"}},
+		{"zero", app.TodayView{Last: &app.LastSession{}}, []string{"No speaking yet this week"}, []string{"0 min", "speaking this week<"}},
+	} {
+		b.Reset()
+		if err := parsePages()["today"].ExecuteTemplate(&b, "content", todayOf(c.v)); err != nil {
+			t.Fatal(err)
+		}
+		for _, w := range c.want {
+			if !strings.Contains(b.String(), w) {
+				t.Errorf("%s: missing %q in %s", c.name, w, b.String())
+			}
+		}
+		for _, n := range c.not {
+			if strings.Contains(b.String(), n) {
+				t.Errorf("%s: unexpected %q", c.name, n)
+			}
+		}
 	}
 }
 
 func TestLoginPageHasNoCommands(t *testing.T) {
 	s := newSite(t, false)
 	body := s.do(t, "GET", "/app/login", nil, nil, "").Body.String()
-	for _, want := range []string{"Paste the dashboard token you saved when your account was created.", "Lost it? Ask whoever set up Kioku for a new one."} {
+	for _, want := range []string{"Paste the dashboard token you saved when your account was created.", "Lost it? Make a new one: see Token rotation in the README."} {
 		if !strings.Contains(body, want) {
 			t.Errorf("missing %q", want)
 		}

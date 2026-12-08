@@ -28,6 +28,8 @@ small { color: var(--muted); }
 .stats.pair { grid-template-columns: repeat(2, 1fr); }
 .hero .num { font-size: 1.8rem; font-weight: 700; color: var(--accent); }
 .hero p { margin: .15rem 0; }
+.hero .num { font-size: 2.6rem; line-height: 1.1; }
+.hero .label { font-size: .9rem; color: var(--muted, inherit); font-weight: 400; }
 .saved { margin: .25rem 0 .75rem; }
 .bar { height: .6rem; background: var(--line); border-radius: 999px; overflow: hidden; margin: .5rem 0; }
 .bar span { display: block; height: 100%; background: var(--good); }
