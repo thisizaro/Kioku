@@ -178,7 +178,7 @@ func TestPagesShowTheLearnersData(t *testing.T) {
 	seed(t, s)
 	c := s.login(t)
 	for path, wants := range map[string][]string{
-		"/app":                    {"Aranya &lt;b&gt;", "Streak", "Due today", "Ordered food.", "Last lesson, today", "No course plan yet"},
+		"/app":                    {"おかえり, Aranya &lt;b&gt;", "Speaking this week:", "Streak", "Due today", "Ordered food.", "Last lesson, today", "No course plan yet", "Last lesson saved "},
 		"/app/words":              {"探す", "さがす", "convenient", "2 of 2"},
 		"/app/words?q=convenient": {"便利"},
 		"/app/words?filter=due":   {"Due"},
@@ -325,5 +325,71 @@ func TestParallelFailedLoginsCannotExceedTheBudget(t *testing.T) {
 	wg.Wait()
 	if codes[http.StatusUnauthorized] != failedBurst || codes[http.StatusTooManyRequests] != n-failedBurst {
 		t.Errorf("status codes %v, want %d x 401 and %d x 429", codes, failedBurst, n-failedBurst)
+	}
+}
+
+func TestTodayForAFirstVisit(t *testing.T) {
+	s := newSite(t, false)
+	c := s.login(t)
+	get := func() string {
+		t.Helper()
+		w := s.do(t, "GET", "/app", nil, c, "")
+		if w.Code != http.StatusOK {
+			t.Fatalf("%d", w.Code)
+		}
+		return w.Body.String()
+	}
+	body := get()
+	for _, want := range []string{"はじめまして, Aranya &lt;b&gt;", "Start your first lesson: open Claude and say &#39;Let&#39;s practise Japanese&#39;."} {
+		if !strings.Contains(body, want) {
+			t.Errorf("no words: missing %q in %s", want, body)
+		}
+	}
+	for _, not := range []string{"おかえり", "Due today", "Due by tomorrow", "Speaking this week", "Last lesson saved", "Your first words"} {
+		if strings.Contains(body, not) {
+			t.Errorf("no words: unexpected %q", not)
+		}
+	}
+	if _, err := s.lessons.Words.Add(context.Background(), s.user, "", []app.WordInput{{Word: "猫", Reading: "ねこ", Meaning: "cat"}}); err != nil {
+		t.Fatal(err)
+	}
+	body = get()
+	if !strings.Contains(body, "Your first words come back tomorrow.") || strings.Contains(body, "Start your first lesson") || strings.Contains(body, "おかえり") {
+		t.Errorf("words, none due: %s", body)
+	}
+}
+
+func TestSavedLine(t *testing.T) {
+	ist := time.FixedZone("IST", 5*3600+1800)
+	at := time.Date(2026, 12, 8, 19, 42, 0, 0, ist)
+	for _, c := range []struct {
+		in   app.SavedLesson
+		want string
+	}{
+		{app.SavedLesson{At: at, Words: 3, Reviews: 12, Mistakes: 2}, "Last lesson saved Tue 19:42 · 3 words · 12 reviews · 2 mistakes"},
+		{app.SavedLesson{At: at, Words: 1, Reviews: 1, Mistakes: 1}, "Last lesson saved Tue 19:42 · 1 word · 1 review · 1 mistake"},
+		{app.SavedLesson{At: at}, "Last lesson saved Tue 19:42 · 0 words · 0 reviews · 0 mistakes"},
+	} {
+		if got := savedLine(&c.in); got != c.want {
+			t.Errorf("got %q want %q", got, c.want)
+		}
+	}
+	if savedLine(nil) != "" {
+		t.Error("no lesson, no line")
+	}
+}
+
+func TestLoginPageHasNoCommands(t *testing.T) {
+	s := newSite(t, false)
+	body := s.do(t, "GET", "/app/login", nil, nil, "").Body.String()
+	for _, want := range []string{"Paste the dashboard token you saved when your account was created.", "Lost it? Ask whoever set up Kioku for a new one."} {
+		if !strings.Contains(body, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	for _, not := range []string{"kioku token", "<code>"} {
+		if strings.Contains(body, not) {
+			t.Errorf("unexpected %q", not)
+		}
 	}
 }

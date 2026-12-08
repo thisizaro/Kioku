@@ -11,6 +11,47 @@ import (
 
 // Presentation helpers: formatting only, no rules.
 
+// todayPage is the front page: the read model plus the wording that depends on it, so the
+// template only prints.
+type todayPage struct {
+	app.TodayView
+	Returning bool   // has finished a lesson
+	Greeting  string // the heading
+	Note      string // first visit only: what happens next
+	SavedLine string // "Last lesson saved ...", empty before the first lesson
+}
+
+func todayOf(v app.TodayView) todayPage {
+	p := todayPage{TodayView: v, Returning: v.Last != nil, Greeting: "はじめまして", SavedLine: savedLine(v.Saved)}
+	switch {
+	case p.Returning:
+		p.Greeting = "おかえり"
+	case v.Words == 0:
+		p.Note = "Start your first lesson: open Claude and say 'Let's practise Japanese'."
+	case v.DueToday == 0:
+		p.Note = "Your first words come back tomorrow."
+	default:
+		p.Note = plural(v.DueToday, "word is", "words are") + " ready to review today."
+	}
+	return p
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return fmt.Sprintf("%d %s", n, many)
+}
+
+// savedLine says when the latest lesson was saved and what it saved; empty for no lesson.
+func savedLine(s *app.SavedLesson) string {
+	if s == nil {
+		return ""
+	}
+	return fmt.Sprintf("Last lesson saved %s · %s · %s · %s", s.At.Format("Mon 15:04"),
+		plural(s.Words, "word", "words"), plural(s.Reviews, "review", "reviews"), plural(s.Mistakes, "mistake", "mistakes"))
+}
+
 type wordsPage struct {
 	app.WordList
 	Query, Filter string

@@ -1,11 +1,19 @@
 {{define "content"}}
-<h1>おかえり, {{.Name}}</h1>
+<h1>{{.Greeting}}, {{.Name}}</h1>
 <p class="muted">{{date .Date}}</p>
-<section class="stats">
-  <div class="stat"><span class="num">{{.Streak.Current}}</span><span>Streak{{if .Streak.PracticedToday}} · practised today{{end}}</span><small>longest {{.Streak.Longest}}</small></div>
+{{if .SavedLine}}<p class="saved">{{.SavedLine}}</p>{{end}}
+{{if .Returning}}
+<section class="card hero">
+  <p class="big"><span class="num">Speaking this week: {{.SpeakingMinutes}} min</span></p>
+  <p class="muted">Streak {{.Streak.Current}}{{if .Streak.PracticedToday}} · practised today{{end}} · longest {{.Streak.Longest}}</p>
+</section>
+<section class="stats pair">
   <div class="stat"><span class="num">{{.DueToday}}</span><span>Due today</span></div>
   <div class="stat"><span class="num">{{.DueTomorrow}}</span><span>Due by tomorrow</span></div>
 </section>
+{{else}}
+<section class="card"><p>{{.Note}}</p></section>
+{{end}}
 {{with .Course}}
 <section class="card">
   <h2>Week {{.Week}} of {{.TotalWeeks}}: {{.Situation}}</h2>

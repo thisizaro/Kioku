@@ -77,7 +77,8 @@ func New(o Options) http.Handler {
 	mux.HandleFunc("POST /app/login", s.login)
 	mux.HandleFunc("POST /app/logout", s.logout)
 	mux.HandleFunc("GET /app", s.page("today", func(ctx context.Context, user uuid.UUID, _ *http.Request) (any, error) {
-		return s.Lessons.Today(ctx, user)
+		v, err := s.Lessons.Today(ctx, user)
+		return todayOf(v), err
 	}))
 	mux.HandleFunc("GET /app/words", s.page("words", func(ctx context.Context, user uuid.UUID, r *http.Request) (any, error) {
 		q, filter := r.URL.Query().Get("q"), r.URL.Query().Get("filter")
