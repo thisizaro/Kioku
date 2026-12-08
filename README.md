@@ -4,6 +4,28 @@ Kioku is a remote MCP server that gives Claude a long-term memory for teaching J
 
 Status: see [docs/PLAN.md](docs/PLAN.md).
 
+## Use it (free, self-hosted)
+
+Kioku runs on your own computer with Docker and is published to Claude through Tailscale Funnel, at no cost:
+
+```sh
+docker compose up -d --build --wait     # needs a .env with 4 values; see the runbook
+docker compose run --rm kioku user create --name "Your name" --tz Asia/Kolkata
+tailscale funnel --bg 8080
+```
+
+Full steps, including the `.env` values and what to know first (the computer must stay awake): [docs/runbooks/deploy.md](docs/runbooks/deploy.md). Kioku is licensed under [Apache-2.0](LICENSE).
+
+### Token rotation
+
+Lost your connector URL or dashboard token? Make a new one (the old one stops working at once):
+
+```sh
+docker compose run --rm kioku token rotate --user <user-id> --label claude-connector   # or --label dashboard
+```
+
+`docker compose run --rm kioku report` lists your user id. Details: [docs/runbooks/token-rotation.md](docs/runbooks/token-rotation.md). Check a setup with `docker compose run --rm kioku doctor`.
+
 ## Documents
 
 - [docs/PRD.md](docs/PRD.md): what and why
@@ -49,18 +71,6 @@ The exact schemas are in `internal/mcpserver/testdata/tools.golden.json`.
 - `/mcp`: MCP with `Authorization: Bearer <token>`.
 - `/app`: the dashboard. Pages: today (`/app`), `/app/words`, `/app/mistakes`, `/app/plan`, `/app/sessions`. Sign in at `/app/login` with the dashboard token.
 - `/healthz`: `{"ok":true}` while the process runs. `/readyz`: `{"ok":true}` once the database answers.
-
-## Use it (free, self-hosted)
-
-Kioku runs on your own computer with Docker and is published to Claude through Tailscale Funnel, at no cost:
-
-```sh
-docker compose up -d --build --wait     # needs a .env with 4 values; see the runbook
-docker compose run --rm kioku user create --name "Your name" --tz Asia/Kolkata
-tailscale funnel --bg 8080
-```
-
-Full steps, including the `.env` values and what to know first (the computer must stay awake): [docs/runbooks/deploy.md](docs/runbooks/deploy.md). Kioku is licensed under [Apache-2.0](LICENSE).
 
 ## Prerequisites
 
