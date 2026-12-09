@@ -7,10 +7,10 @@ Live checklist. Agents update the Status block and tick tasks as they finish the
 | | |
 |---|---|
 | Current milestone | M4 Team improvements (trust, beginner start, free self-hosting) |
-| Current task | M4 built and reviewed; final team review (Vikram, Dev) |
+| Current task | M4 done and reviewed; waiting for the maintainer (morning steps) |
 | Current branch | `m4-team-improvements` (from `m3-plan-progress`) |
-| Last green `make check` | 2026-12-09 ~07:20 IST, with `make test-integration`, on c99f38a |
-| Last updated | 2026-12-09 ~07:25 IST |
+| Last green `make check` | 2026-12-09 ~08:30 IST, with `make cover` (unit plus integration), on 1a9f467 |
+| Last updated | 2026-12-09 ~08:35 IST |
 
 ## Morning report
 
@@ -42,7 +42,12 @@ Deferred by the team: Google sign-in, nudges (Sam wants them right after M4), ho
 - Tanaka-sensei (instructions): four important findings, all fixed in d0e14c8: checkpoints reuse earlier grammar; a failed checkpoint logs a pattern only if the error repeats; the 95% warning tells Claude what to do; a fixed monthly task for month-to-month comparison. Minors applied too (katakana shown, not tested, until unit 4; suggest a real person monthly).
 - Mei Lin (dashboard and first run): fixed in 3132119, d0e14c8 and c99f38a: first visit has no dead-end cards; Claude saves the kana plan in the first lesson; big number with a small label, "No speaking yet this week" at zero; the saved line drops zero counts and says "today 19:42"; login hint points to a new README "Token rotation" section; "Use it" moved to the top of the README. Still open: her full stopwatch (clone to the first "Saved.") needs a Tailscale account and a real lesson, so it is in "For you in the morning".
 
-**Gates on c99f38a (2026-12-09 ~07:20 IST):** `make check` green (lint, unit tests, govulncheck, check-decisions OK); `make test-integration` green in all 15 packages including e2e. Coverage last measured on 7760531: domain 100%, srs 95.8%, japanese 100%, app 89.5%, total 88.6%.
+- Dev Rao (self-hosting): fixed in 1699184: generate secrets in WSL or Git Bash on Windows; a real POSTGRES_PASSWORD; protect `.env` (chmod 600, not in synced folders, copy the pepper first); back up with `pg_dump` before every update, with restore steps. The dump and restore were run once on a throwaway stack: a user created before the dump was present after `down -v` and `pg_restore`.
+- Vikram (whole branch): "built honestly; all six items shipped in ranked order; every deferral held". His four important findings: the answer evidence was optional and unchecked, so start_session now warns when fewer than half of 14 days of reviews carry an answer (b1384e3); the report sample is spread across lessons and shows "answers given N of M" (2827b9f); a mistake error resent in the same lesson is ignored by the server, not just by instruction (dfef525); and the voice-save pause is untested on a real phone (yours, item 2 below). Doctor regression test written red first (1a9f467). DEC-0053.
+
+**Next milestone, as the team set it (Vikram):** the gate is one week of real voice lessons on your phone with zero lost lessons, with answer coverage in that week's report. Nudges (Sam's ask) come after that gate, then Google sign-in for friends.
+
+**Final gates on 1a9f467 (2026-12-09 ~08:30 IST):** `make check` green (lint, unit tests, build, govulncheck: no vulnerabilities, check-decisions OK with 67 entries); `make cover` (unit plus integration, all packages ok): domain 100%, srs 95.8%, japanese 100%, app 89.6%, total 88.5%. `make test-integration` was also green on c99f38a and in each builder's runs.
 
 **Note on running gates here:** `govulncheck` lives in `~/go/bin`, which is not on the default PATH in this shell; `export PATH="$PATH:$HOME/go/bin"` first.
 
@@ -50,7 +55,7 @@ Deferred by the team: Google sign-in, nudges (Sam wants them right after M4), ho
 
 1. Try it, with a stopwatch (Mei's test): from `git pull` to Claude saying "Saved." in your first lesson. Follow "Self-host with Docker and Tailscale Funnel" in docs/runbooks/deploy.md (needs a free Tailscale account), run `docker compose run --rm kioku doctor`, then add the connector in Claude ([connect-claude.md](runbooks/connect-claude.md)). Write the time under "Acceptance runs". Your existing local data is in the `kioku-local` Postgres on port 55432, not in the new compose stack; start fresh or ask for a migration step.
 2. In a voice lesson, check the pauses when Claude saves mid-lesson are acceptable (Vikram: test before arguing about it).
-3. Review proposed decisions DEC-0048 to DEC-0052 and incident INC-0014: `scripts/decision.sh list proposed`.
+3. Review proposed decisions DEC-0048 to DEC-0053 and incident INC-0014: `scripts/decision.sh list proposed`. The schema changes (migrations 00005 and 00006) were decided by the team under your delegation; they are the ones to look at first.
 4. Open a pull request for `m4-team-improvements` (stacked on `m3-plan-progress`).
 
 ## Needs the maintainer
