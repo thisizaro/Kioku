@@ -7,14 +7,14 @@ Live checklist. Agents update the Status block and tick tasks as they finish the
 | | |
 |---|---|
 | Current milestone | M4 Team improvements (trust, beginner start, free self-hosting) |
-| Current task | M4 done and reviewed; waiting for the maintainer (morning steps) |
+| Current task | M4 done and reviewed; startup strategy decided (DEC-0054); next build is gated on the maintainer's voice week |
 | Current branch | `m4-team-improvements` (from `m3-plan-progress`) |
 | Last green `make check` | 2026-12-09 ~08:30 IST, with `make cover` (unit plus integration), on 1a9f467 |
-| Last updated | 2026-12-09 ~08:35 IST |
+| Last updated | 2026-12-09 ~10:30 IST |
 
 ## Morning report
 
-Overnight 2026-12-09, from 04:16 IST. The maintainer handed product direction to a five-person team (Vikram, product engineer and ex-teacher; Tanaka-sensei, Japanese teacher; Sam, beginner learner; Mei Lin, product designer; Dev Rao, distribution engineer). The lead (Claude) builds; the team oversees and reviews. Full discussions, word for word: `.team/2026-12-08-first-panel.md` and `.team/2026-12-09-startup-team.md` (git-ignored, local only).
+Overnight 2026-12-09, from 04:16 IST. The maintainer handed product direction to a five-person team (Vikram, product engineer and ex-teacher; Tanaka-sensei, Japanese teacher; Sam, beginner learner; Mei Lin, product designer; Dev Rao, distribution engineer). The lead (Claude) builds; the team oversees and reviews. Full discussions, word for word: `.team/2026-12-08-first-panel.md`, `.team/2026-12-09-startup-team.md` and `.team/2026-12-09-startup-strategy.md` (git-ignored, local only).
 
 **What the team decided (DEC-0048, DEC-0049).** Trust before growth. M4 in order:
 
@@ -45,6 +45,8 @@ Deferred by the team: Google sign-in, nudges (Sam wants them right after M4), ho
 - Dev Rao (self-hosting): fixed in 1699184: generate secrets in WSL or Git Bash on Windows; a real POSTGRES_PASSWORD; protect `.env` (chmod 600, not in synced folders, copy the pepper first); back up with `pg_dump` before every update, with restore steps. The dump and restore were run once on a throwaway stack: a user created before the dump was present after `down -v` and `pg_restore`.
 - Vikram (whole branch): "built honestly; all six items shipped in ranked order; every deferral held". His four important findings: the answer evidence was optional and unchecked, so start_session now warns when fewer than half of 14 days of reviews carry an answer (b1384e3); the report sample is spread across lessons and shows "answers given N of M" (2827b9f); a mistake error resent in the same lesson is ignored by the server, not just by instruction (dfef525); and the voice-save pause is untested on a real phone (yours, item 2 below). Doctor regression test written red first (1a9f467). DEC-0053.
 
+**Startup strategy (DEC-0054, discussed at the maintainer's request, 2026-12-09 morning).** Kioku stays a memory layer for Claude ("the honest notebook that lets Claude teach you Japanese like a teacher who remembers you"): no lessons, LLM calls or native app of our own. The dashboard becomes three web screens (Today, Proof, What I know) with a consented tutor share link; nudges go through a Telegram bot with content and no guilt; an MCP App later for text lessons. Nobody pays yet; learner hosting and tutor seats are hypotheses to test with real people. Stages, each gated on evidence: (1) voice week, (2) your 30 days with the same fixed task on day 1 and day 30, the stopwatch, a second MCP client test, the nudge and Proof page, (3) first outsiders only if day 30 beats day 1, (4) money only if people still practise and improve. Open: Sam wants the friends beta from week 3 of the 30 days; Vikram prefers web push over the bot. Because stage 2 starts only after your voice week, nothing new was built in this run.
+
 **Next milestone, as the team set it (Vikram):** the gate is one week of real voice lessons on your phone with zero lost lessons, with answer coverage in that week's report. Nudges (Sam's ask) come after that gate, then Google sign-in for friends.
 
 **Final gates on 1a9f467 (2026-12-09 ~08:30 IST):** `make check` green (lint, unit tests, build, govulncheck: no vulnerabilities, check-decisions OK with 67 entries); `make cover` (unit plus integration, all packages ok): domain 100%, srs 95.8%, japanese 100%, app 89.6%, total 88.5%. `make test-integration` was also green on c99f38a and in each builder's runs.
@@ -55,7 +57,7 @@ Deferred by the team: Google sign-in, nudges (Sam wants them right after M4), ho
 
 1. Try it, with a stopwatch (Mei's test): from `git pull` to Claude saying "Saved." in your first lesson. Follow "Self-host with Docker and Tailscale Funnel" in docs/runbooks/deploy.md (needs a free Tailscale account), run `docker compose run --rm kioku doctor`, then add the connector in Claude ([connect-claude.md](runbooks/connect-claude.md)). Write the time under "Acceptance runs". Your existing local data is in the `kioku-local` Postgres on port 55432, not in the new compose stack; start fresh or ask for a migration step.
 2. In a voice lesson, check the pauses when Claude saves mid-lesson are acceptable (Vikram: test before arguing about it).
-3. Review proposed decisions DEC-0048 to DEC-0053 and incident INC-0014: `scripts/decision.sh list proposed`. The schema changes (migrations 00005 and 00006) were decided by the team under your delegation; they are the ones to look at first.
+3. Review proposed decisions DEC-0048 to DEC-0054 (DEC-0054 is the startup strategy) and incident INC-0014: `scripts/decision.sh list proposed`. The schema changes (migrations 00005 and 00006) were decided by the team under your delegation; they are the ones to look at first.
 4. Open a pull request for `m4-team-improvements` (stacked on `m3-plan-progress`).
 
 ## Needs the maintainer
